@@ -1,0 +1,179 @@
+namespace bloodui.themes
+
+priv fn is_css_hex_digit(b: u8) -> bool {
+    (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 70u8) || (b >= 97u8 && b <= 102u8)
+}
+
+/// Returns true when `value` is a strictly safe `#RGB` or `#RRGGBB` hex color.
+pub fn is_safe_hex_color(value: str) -> bool {
+    let raw: [u8] = value
+    let n = raw.len()
+    if (n != 4u64 && n != 7u64) || raw[0u64] != 35u8 {
+        return false
+    }
+    let i: u64 = 1u64
+    while i < n {
+        if !is_css_hex_digit(raw[i]) {
+            return false
+        }
+        i = i + 1u64
+    }
+    true
+}
+
+priv fn is_forbidden_css_byte(b: u8) -> bool {
+    b == 59u8
+        || b == 123u8
+        || b == 125u8
+        || b == 60u8
+        || b == 62u8
+        || b == 92u8
+        || b == 10u8
+        || b == 13u8
+        || b == 0u8
+}
+
+priv fn has_forbidden_css_char(raw: [u8]) -> bool {
+    let n = raw.len()
+    let i: u64 = 0u64
+    while i < n {
+        if is_forbidden_css_byte(raw[i]) {
+            return true
+        }
+        i = i + 1u64
+    }
+    false
+}
+
+priv fn has_forbidden_css_token(lower: str) -> bool {
+    lower.contains("</style")
+        || lower.contains("url(")
+        || lower.contains("expression(")
+        || lower.contains("@import")
+        || lower.contains("javascript:")
+        || lower.contains("/*")
+        || lower.contains("*/")
+}
+
+/// Validates a custom CSS property value against CSS/HTML injection payloads.
+/// Returns `fallback` when `value` is empty or contains forbidden tokens
+/// (`;`, `{`, `}`, `<`, `>`, `\`, `</style`, `url(`, `expression(`, `@import`, `/*`, `*/`).
+pub fn sanitize_css_value(value: str, fallback: str) -> str {
+    let raw: [u8] = value
+    if raw.len() == 0u64 || raw.len() > 256u64 {
+        return fallback.clone()
+    }
+    if has_forbidden_css_char(raw) {
+        return fallback.clone()
+    }
+    let lower = ascii_lower(value)
+    if has_forbidden_css_token(lower) {
+        return fallback.clone()
+    }
+    value.clone()
+}
+
+priv fn push_var(mut out: std.bytes.Bytes, name: str, value: str) {
+    out.push_str("  --bui-")
+    out.push_str(name)
+    out.push_str(": ")
+    out.push_str(value)
+    out.push_str(";\n")
+}
+
+priv fn push_safe_hex_var(mut out: std.bytes.Bytes, name: str, value: str, fallback: str) {
+    if is_safe_hex_color(value) {
+        push_var(mut out, name, value)
+    } else {
+        push_var(mut out, name, fallback)
+    }
+}
+
+priv fn push_palette_vars_into(mut out: std.bytes.Bytes, p: ThemePalette) {
+    push_safe_hex_var(mut out, "bg", p.bg, "#FFFFFF")
+    push_safe_hex_var(mut out, "surface", p.surface, "#FFFFFF")
+    push_safe_hex_var(mut out, "surface-elevated", p.surface_elevated, "#F2F2F2")
+    push_safe_hex_var(mut out, "border", p.border, "#D4D4D4")
+    push_safe_hex_var(mut out, "text", p.text, "#111111")
+    push_safe_hex_var(mut out, "text-muted", p.text_muted, "#4B5563")
+    push_safe_hex_var(mut out, "accent", p.accent, "#1D4ED8")
+    push_safe_hex_var(mut out, "accent-ink", p.accent_ink, "#FFFFFF")
+    push_safe_hex_var(mut out, "accent-text", p.accent_text, "#1E40AF")
+    push_safe_hex_var(mut out, "accent-secondary", p.accent_secondary, "#6D28D9")
+    push_safe_hex_var(mut out, "accent-secondary-ink", p.accent_secondary_ink, "#FFFFFF")
+    push_safe_hex_var(mut out, "success", p.success, "#047857")
+    push_safe_hex_var(mut out, "success-ink", p.success_ink, "#FFFFFF")
+    push_safe_hex_var(mut out, "warning", p.warning, "#9A4D06")
+    push_safe_hex_var(mut out, "warning-ink", p.warning_ink, "#FFFFFF")
+    push_safe_hex_var(mut out, "danger", p.danger, "#B91C1C")
+    push_safe_hex_var(mut out, "danger-ink", p.danger_ink, "#FFFFFF")
+    push_safe_hex_var(mut out, "focus-ring", p.focus_ring, "#1E40AF")
+}
+
+/// Emits sanitized `--bui-*` CSS custom property declarations for `p`.
+pub fn emit_palette_vars(p: ThemePalette) -> str {
+    let out = std.bytes.Bytes.with_capacity(640u64)
+    push_palette_vars_into(mut out, p)
+    try { std.bytes.Bytes.into_str(move out)? } catch { _ => "" }
+}
+
+priv fn push_typography_and_layout_vars(mut out: std.bytes.Bytes, t: ThemeTokens) {
+    push_var(mut out, "font-display", sanitize_css_value(t.font_display, "system-ui, sans-serif"))
+    push_var(mut out, "font-body", sanitize_css_value(t.font_body, "system-ui, sans-serif"))
+    push_var(mut out, "font-mono", sanitize_css_value(t.font_mono, "ui-monospace, monospace"))
+    push_var(mut out, "radius-sm", sanitize_css_value(t.radius_sm, "6px"))
+    push_var(mut out, "radius-md", sanitize_css_value(t.radius_md, "10px"))
+    push_var(mut out, "radius-lg", sanitize_css_value(t.radius_lg, "16px"))
+    push_var(mut out, "shadow-sm", sanitize_css_value(t.shadow_sm, "none"))
+    push_var(mut out, "shadow-md", sanitize_css_value(t.shadow_md, "none"))
+}
+
+/// Emits `:root`, `[data-theme="light"]`, `[data-theme="dark"]`, and
+/// `@media (prefers-color-scheme: dark)` CSS variable blocks for `t`.
+pub fn emit_theme_vars_css(t: ThemeTokens) -> str {
+    let out = std.bytes.Bytes.with_capacity(3072u64)
+    let default_is_dark = match t.default_mode {
+        .Dark => true
+        .Light => false
+    }
+    out.push_str(":root {\n")
+    if default_is_dark {
+        out.push_str("  color-scheme: dark;\n")
+    } else {
+        out.push_str("  color-scheme: light;\n")
+    }
+    push_typography_and_layout_vars(mut out, t)
+    if default_is_dark {
+        push_palette_vars_into(mut out, t.dark)
+    } else {
+        push_palette_vars_into(mut out, t.light)
+    }
+    out.push_str("}\n[data-theme=\"light\"] {\n  color-scheme: light;\n")
+    push_palette_vars_into(mut out, t.light)
+    out.push_str("}\n[data-theme=\"dark\"] {\n  color-scheme: dark;\n")
+    push_palette_vars_into(mut out, t.dark)
+    out.push_str("}\n@media (prefers-color-scheme: dark) {\n  :root:not([data-theme=\"light\"]) {\n  color-scheme: dark;\n")
+    push_palette_vars_into(mut out, t.dark)
+    out.push_str("  }\n}\n")
+    try { std.bytes.Bytes.into_str(move out)? } catch { _ => "" }
+}
+
+/// Emits the complete, responsive `.bui-*` component and site stylesheet.
+pub fn emit_component_css() -> str {
+    build_component_css()
+}
+
+/// Emits the full theme CSS (custom properties + `.bui-*` stylesheet) for a custom `ThemeTokens`.
+pub fn emit_custom_theme_css(t: ThemeTokens) -> str {
+    let vars = emit_theme_vars_css(t)
+    let comps = emit_component_css()
+    let out = std.bytes.Bytes.with_capacity(vars.len() + comps.len())
+    out.push_str(vars)
+    out.push_str(comps)
+    try { std.bytes.Bytes.into_str(move out)? } catch { _ => "" }
+}
+
+/// Emits the full theme CSS (custom properties + `.bui-*` stylesheet) for a starter preset.
+pub fn emit_theme_css(preset: ThemePresetId) -> str {
+    emit_custom_theme_css(preset_tokens(preset))
+}

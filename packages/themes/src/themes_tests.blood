@@ -1,6 +1,272 @@
 namespace bloodui.themes
 
-test "bootstrap package_name and version" {
+test "package_name, version, and preset lookup" {
     assert package_name() == "bloodui.themes"
     assert version() == "0.1.0"
+
+    let ids = all_preset_ids()
+    assert ids.len() == 3u64
+    assert preset_by_name("paper") == .Some(.Paper)
+    assert preset_by_name("Paper") == .Some(.Paper)
+    assert preset_by_name("obsidian") == .Some(.Obsidian)
+    assert preset_by_name("FOREST") == .Some(.Forest)
+    assert preset_by_name("unknown") == .None
+
+    let paper = preset_tokens(.Paper)
+    assert paper.default_mode == .Light
+    assert palette_for(paper, .Light) == paper.light
+    assert palette_for(paper, .Dark) == paper.dark
+
+    let obsidian = preset_tokens(.Obsidian)
+    assert obsidian.default_mode == .Dark
+    let forest = preset_tokens(.Forest)
+    assert forest.default_mode == .Light
+}
+
+test "all 3 starter presets pass WCAG 2.2 AA and light/dark token parity" {
+    let ids = all_preset_ids()
+    for id in ids {
+        let tokens = preset_tokens(id)
+        assert verify_token_parity(tokens)
+        assert verify_theme_aa(tokens)?
+        let light_failures = audit_palette_aa(tokens.light)?
+        let dark_failures = audit_palette_aa(tokens.dark)?
+        assert light_failures.len() == 0u64
+        assert dark_failures.len() == 0u64
+    }
+}
+
+test "parse_hex_rgb supports #RRGGBB, RRGGBB, #RGB and rejects malformed strings" {
+    let a = parse_hex_rgb("#1D4ED8")?
+    assert a.r == 29u8 && a.g == 78u8 && a.b == 216u8
+
+    let b = parse_hex_rgb("0b0c10")?
+    assert b.r == 11u8 && b.g == 12u8 && b.b == 16u8
+
+    let short_hex = parse_hex_rgb("#f5a")?
+    assert short_hex.r == 255u8 && short_hex.g == 85u8 && short_hex.b == 170u8
+
+    let bad_empty = try parse_hex_rgb("")
+    assert bad_empty.is_err()
+    let bad_no_hash_short = try parse_hex_rgb("fff")
+    assert bad_no_hash_short.is_err()
+    let bad_chars = try parse_hex_rgb("#GGGGGG")
+    assert bad_chars.is_err()
+    let bad_len = try parse_hex_rgb("#12345")
+    assert bad_len.is_err()
+    let bad_eight = try parse_hex_rgb("#12345678")
+    assert bad_eight.is_err()
+}
+
+test "WCAG luminance, contrast ratio, and AA/AAA thresholds" {
+    let l_black = relative_luminance("#000000")?
+    let l_white = relative_luminance("#FFFFFF")?
+    assert l_black < 0.0001
+    assert l_white > 0.9999
+
+    let ratio = contrast_ratio("#000000", "#FFFFFF")?
+    assert ratio > 20.99 && ratio < 21.01
+    let short_ratio = contrast_ratio("#000", "#fff")?
+    assert short_ratio > 20.99 && short_ratio < 21.01
+
+    assert meets_aa_normal("#000000", "#FFFFFF")?
+    assert meets_aa_large("#000000", "#FFFFFF")?
+    assert meets_aaa_normal("#000000", "#FFFFFF")?
+
+    assert meets_aa_large("#767676", "#FFFFFF")?
+    assert meets_aa_normal("#767676", "#FFFFFF")?
+    assert !meets_aaa_normal("#767676", "#FFFFFF")?
+    assert !meets_aa_normal("#888888", "#FFFFFF")?
+    assert meets_aa_large("#888888", "#FFFFFF")?
+}
+
+test "audit_palette_aa catches low-contrast pairs with exact pair names and ratios" {
+    let base = preset_tokens(.Paper).light
+    let broken = ThemePalette {
+        bg: "#FFFFFF",
+        surface: "#FFFFFF",
+        surface_elevated: base.surface_elevated,
+        border: base.border,
+        text: "#888888",
+        text_muted: "#999999",
+        accent: "#F59E0B",
+        accent_ink: "#FFFFFF",
+        accent_text: base.accent_text,
+        accent_secondary: base.accent_secondary,
+        accent_secondary_ink: base.accent_secondary_ink,
+        success: base.success,
+        success_ink: base.success_ink,
+        warning: base.warning,
+        warning_ink: base.warning_ink,
+        danger: base.danger,
+        danger_ink: base.danger_ink,
+        focus_ring: "#CCCCCC",
+    }
+    assert !verify_palette_aa(broken)?
+    let failures = audit_palette_aa(broken)?
+    assert failures.len() >= 6u64
+
+    let saw_text_bg = false
+    let saw_accent = false
+    let saw_focus = false
+    for f in failures {
+        assert f.ratio < 4.5
+        assert f.required == 4.5
+        if f.pair == "text/bg" {
+            saw_text_bg = true
+            assert f.fg == "#888888" && f.bg == "#FFFFFF"
+            assert f.ratio > 3.5 && f.ratio < 3.6
+        }
+        if f.pair == "accent_ink/accent" {
+            saw_accent = true
+        }
+        if f.pair == "focus_ring/bg" {
+            saw_focus = true
+        }
+    }
+    assert saw_text_bg && saw_accent && saw_focus
+}
+
+test "verify_token_parity rejects swapped or invalid palettes" {
+    let paper = preset_tokens(.Paper)
+    let swapped = ThemeTokens {
+        id: paper.id,
+        display_name: paper.display_name,
+        default_mode: paper.default_mode,
+        font_display: paper.font_display,
+        font_body: paper.font_body,
+        font_mono: paper.font_mono,
+        radius_sm: paper.radius_sm,
+        radius_md: paper.radius_md,
+        radius_lg: paper.radius_lg,
+        shadow_sm: paper.shadow_sm,
+        shadow_md: paper.shadow_md,
+        light: paper.dark,
+        dark: paper.light,
+    }
+    assert !verify_token_parity(swapped)
+
+    let paper2 = preset_tokens(.Paper)
+    let empty_font = ThemeTokens {
+        id: paper2.id,
+        display_name: paper2.display_name,
+        default_mode: paper2.default_mode,
+        font_display: "",
+        font_body: paper2.font_body,
+        font_mono: paper2.font_mono,
+        radius_sm: paper2.radius_sm,
+        radius_md: paper2.radius_md,
+        radius_lg: paper2.radius_lg,
+        shadow_sm: paper2.shadow_sm,
+        shadow_md: paper2.shadow_md,
+        light: paper2.light,
+        dark: paper2.dark,
+    }
+    assert !verify_token_parity(empty_font)
+}
+
+test "emit_theme_css emits tokens, modes, 44px touch targets, bottom sheet, and reduced motion" {
+    let css = emit_theme_css(.Paper)
+    assert css.contains(":root {")
+    assert css.contains("[data-theme=\"light\"] {")
+    assert css.contains("[data-theme=\"dark\"] {")
+    assert css.contains("@media (prefers-color-scheme: dark)")
+    assert css.contains("--bui-bg: #FAF8F4;")
+    assert css.contains("--bui-bg: #0F1420;")
+    assert css.contains("--bui-focus-ring: #1E40AF;")
+    assert css.contains("min-height: 44px;")
+    assert css.contains("font-size: 16px;")
+    assert css.contains("@media (max-width: 640px)")
+    assert css.contains("align-items: flex-end;")
+    assert css.contains("@media (prefers-reduced-motion: reduce)")
+    assert css.contains(".bui-btn--primary")
+    assert css.contains(".bui-btn[aria-busy=\"true\"]")
+    assert css.contains(".bui-dialog")
+    assert css.contains(".bui-docs-shell")
+    assert css.contains(".bui-pricing-grid")
+    assert css.contains(".bui-approval")
+    assert !css.contains("transition: all")
+    assert !css.contains("backdrop-filter")
+
+    let obs_css = emit_theme_css(.Obsidian)
+    assert obs_css.contains("color-scheme: dark;")
+    assert obs_css.contains("--bui-bg: #0B0C10;")
+}
+
+test "emit_custom_theme_css strips and neutralizes CSS/HTML injection payloads" {
+    assert is_safe_hex_color("#1D4ED8")
+    assert is_safe_hex_color("#fff")
+    assert !is_safe_hex_color("#fff; } </style><script>alert(1)</script>")
+    assert !is_safe_hex_color("url(https://evil.example/x)")
+
+    assert sanitize_css_value("12px", "6px") == "12px"
+    assert sanitize_css_value("12px; } </style><script>alert(1)</script>", "6px") == "6px"
+    assert sanitize_css_value("url(javascript:alert(1))", "none") == "none"
+    assert sanitize_css_value("expression(alert(1))", "none") == "none"
+    assert sanitize_css_value("10px /* comment */", "6px") == "6px"
+
+    let base = preset_tokens(.Paper)
+    let hostile_palette = ThemePalette {
+        bg: "#fff; } </style><script>alert(1)</script>",
+        surface: base.light.surface,
+        surface_elevated: base.light.surface_elevated,
+        border: base.light.border,
+        text: "red; background: url(https://evil.test)",
+        text_muted: base.light.text_muted,
+        accent: base.light.accent,
+        accent_ink: base.light.accent_ink,
+        accent_text: base.light.accent_text,
+        accent_secondary: base.light.accent_secondary,
+        accent_secondary_ink: base.light.accent_secondary_ink,
+        success: base.light.success,
+        success_ink: base.light.success_ink,
+        warning: base.light.warning,
+        warning_ink: base.light.warning_ink,
+        danger: base.light.danger,
+        danger_ink: base.light.danger_ink,
+        focus_ring: base.light.focus_ring,
+    }
+    let hostile_theme = ThemeTokens {
+        id: "hostile",
+        display_name: "Hostile",
+        default_mode: .Light,
+        font_display: "'Bad'; } </style><script>alert(1)</script>",
+        font_body: "url(https://evil.test/font.woff2)",
+        font_mono: "expression(alert(1))",
+        radius_sm: "6px; color: red",
+        radius_md: base.radius_md,
+        radius_lg: base.radius_lg,
+        shadow_sm: "0 1px 2px rgba(0,0,0,0.1); }",
+        shadow_md: base.shadow_md,
+        light: hostile_palette,
+        dark: base.dark,
+    }
+    let css = emit_custom_theme_css(hostile_theme)
+    assert !css.contains("</style")
+    assert !css.contains("<script>")
+    assert !css.contains("alert(1)")
+    assert !css.contains("url(")
+    assert !css.contains("expression(")
+    assert css.contains("--bui-bg: #FFFFFF;")
+    assert css.contains("--bui-font-display: system-ui, sans-serif;")
+    assert css.contains("--bui-radius-sm: 6px;")
+    assert css.contains("--bui-shadow-sm: none;")
+}
+
+test "emit_palette_vars and emit_theme_vars_css have zero token drift across all presets" {
+    let ids = all_preset_ids()
+    for id in ids {
+        let t = preset_tokens(id)
+        let vars = emit_theme_vars_css(t)
+        let light_vars = emit_palette_vars(t.light)
+        let dark_vars = emit_palette_vars(t.dark)
+        assert light_vars.contains("--bui-bg: ${t.light.bg};")
+        assert light_vars.contains("--bui-accent: ${t.light.accent};")
+        assert light_vars.contains("--bui-focus-ring: ${t.light.focus_ring};")
+        assert dark_vars.contains("--bui-bg: ${t.dark.bg};")
+        assert dark_vars.contains("--bui-accent-secondary: ${t.dark.accent_secondary};")
+        assert vars.contains("--bui-font-display: ${t.font_display};")
+        assert vars.contains("--bui-radius-lg: ${t.radius_lg};")
+        assert vars.contains("--bui-shadow-md: ${t.shadow_md};")
+    }
 }

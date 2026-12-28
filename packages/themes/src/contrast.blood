@@ -1,0 +1,257 @@
+namespace bloodui.themes
+
+/// Decoded 8-bit sRGB color triple.
+@derive(Copy, Eq, Show)
+pub struct Rgb {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+}
+
+/// Records one foreground/background token pair that failed a WCAG contrast threshold.
+@derive(Show)
+pub struct ContrastFailure {
+    pub pair: str,
+    pub fg: str,
+    pub bg: str,
+    pub ratio: f64,
+    pub required: f64,
+}
+
+priv fn hex_nibble(b: u8, at: u64) -> u8 fails { std.Malformed } {
+    if b >= 48u8 && b <= 57u8 {
+        return b - 48u8
+    }
+    if b >= 65u8 && b <= 70u8 {
+        return b - 55u8
+    }
+    if b >= 97u8 && b <= 102u8 {
+        return b - 87u8
+    }
+    fail std.Malformed { at: at }
+}
+
+priv fn parse_hex_short(raw: [u8]) -> Rgb fails { std.Malformed } {
+    let r = hex_nibble(raw[1u64], 1u64)?
+    let g = hex_nibble(raw[2u64], 2u64)?
+    let b = hex_nibble(raw[3u64], 3u64)?
+    Rgb {
+        r: (r << 4u8) | r,
+        g: (g << 4u8) | g,
+        b: (b << 4u8) | b,
+    }
+}
+
+priv fn parse_hex_long(raw: [u8], start: u64) -> Rgb fails { std.Malformed } {
+    let r_hi = hex_nibble(raw[start], start)?
+    let r_lo = hex_nibble(raw[start + 1u64], start + 1u64)?
+    let g_hi = hex_nibble(raw[start + 2u64], start + 2u64)?
+    let g_lo = hex_nibble(raw[start + 3u64], start + 3u64)?
+    let b_hi = hex_nibble(raw[start + 4u64], start + 4u64)?
+    let b_lo = hex_nibble(raw[start + 5u64], start + 5u64)?
+    Rgb {
+        r: (r_hi << 4u8) | r_lo,
+        g: (g_hi << 4u8) | g_lo,
+        b: (b_hi << 4u8) | b_lo,
+    }
+}
+
+/// Parses `#RRGGBB`, `RRGGBB`, or `#RGB` hex strings into an 8-bit `Rgb` triple.
+pub fn parse_hex_rgb(hex: str) -> Rgb fails { std.Malformed } {
+    let raw: [u8] = hex
+    let n = raw.len()
+    if n == 4u64 && raw[0u64] == 35u8 {
+        return parse_hex_short(raw)?
+    }
+    if n == 7u64 && raw[0u64] == 35u8 {
+        return parse_hex_long(raw, 1u64)?
+    }
+    if n == 6u64 {
+        return parse_hex_long(raw, 0u64)?
+    }
+    fail std.Malformed { at: 0u64 }
+}
+
+/// Converts one 8-bit sRGB channel into linearized WCAG 2.2 luminance space.
+pub fn srgb_channel_linear(c: u8) -> f64 {
+    let v = c.to_f64() / 255.0
+    if v <= 0.04045 {
+        v / 12.92
+    } else {
+        std.f64.pow((v + 0.055) / 1.055, 2.4)
+    }
+}
+
+/// Computes WCAG 2.2 relative luminance in `[0.0, 1.0]` for a hex color string.
+pub fn relative_luminance(hex: str) -> f64 fails { std.Malformed } {
+    let rgb = parse_hex_rgb(hex)?
+    let rl = srgb_channel_linear(rgb.r)
+    let gl = srgb_channel_linear(rgb.g)
+    let bl = srgb_channel_linear(rgb.b)
+    0.2126 * rl + 0.7152 * gl + 0.0722 * bl
+}
+
+/// Computes WCAG 2.2 contrast ratio in `[1.0, 21.0]` between two hex colors.
+pub fn contrast_ratio(fg_hex: str, bg_hex: str) -> f64 fails { std.Malformed } {
+    let l1 = relative_luminance(fg_hex)?
+    let l2 = relative_luminance(bg_hex)?
+    let lighter = if l1 >= l2 { l1 } else { l2 }
+    let darker = if l1 >= l2 { l2 } else { l1 }
+    (lighter + 0.05) / (darker + 0.05)
+}
+
+/// Returns true when `fg_hex` on `bg_hex` meets WCAG 2.2 AA normal text (>= 4.5:1).
+pub fn meets_aa_normal(fg_hex: str, bg_hex: str) -> bool fails { std.Malformed } {
+    contrast_ratio(fg_hex, bg_hex)? >= 4.5
+}
+
+/// Returns true when `fg_hex` on `bg_hex` meets WCAG 2.2 AA large text/UI (>= 3.0:1).
+pub fn meets_aa_large(fg_hex: str, bg_hex: str) -> bool fails { std.Malformed } {
+    contrast_ratio(fg_hex, bg_hex)? >= 3.0
+}
+
+/// Returns true when `fg_hex` on `bg_hex` meets WCAG 2.2 AAA normal text (>= 7.0:1).
+pub fn meets_aaa_normal(fg_hex: str, bg_hex: str) -> bool fails { std.Malformed } {
+    contrast_ratio(fg_hex, bg_hex)? >= 7.0
+}
+
+priv fn check_pair(mut out: Vec<ContrastFailure>, pair: str, fg: str, bg: str) fails { std.Malformed } {
+    let ratio = contrast_ratio(fg, bg)?
+    if ratio < 4.5 {
+        out.push(ContrastFailure {
+            pair: pair.clone(),
+            fg: fg.clone(),
+            bg: bg.clone(),
+            ratio: ratio,
+            required: 4.5,
+        })
+    }
+}
+
+priv fn audit_text_pairs(mut out: Vec<ContrastFailure>, p: ThemePalette) fails { std.Malformed } {
+    check_pair(mut out, "text/bg", p.text, p.bg)?
+    check_pair(mut out, "text/surface", p.text, p.surface)?
+    check_pair(mut out, "text/surface_elevated", p.text, p.surface_elevated)?
+    check_pair(mut out, "text_muted/bg", p.text_muted, p.bg)?
+    check_pair(mut out, "text_muted/surface", p.text_muted, p.surface)?
+    check_pair(mut out, "text_muted/surface_elevated", p.text_muted, p.surface_elevated)?
+}
+
+priv fn audit_accent_pairs(mut out: Vec<ContrastFailure>, p: ThemePalette) fails { std.Malformed } {
+    check_pair(mut out, "accent_ink/accent", p.accent_ink, p.accent)?
+    check_pair(mut out, "accent_text/bg", p.accent_text, p.bg)?
+    check_pair(mut out, "accent_text/surface", p.accent_text, p.surface)?
+    check_pair(mut out, "accent_text/surface_elevated", p.accent_text, p.surface_elevated)?
+    check_pair(mut out, "accent_secondary_ink/accent_secondary", p.accent_secondary_ink, p.accent_secondary)?
+}
+
+priv fn audit_tone_and_focus_pairs(mut out: Vec<ContrastFailure>, p: ThemePalette) fails { std.Malformed } {
+    check_pair(mut out, "success_ink/success", p.success_ink, p.success)?
+    check_pair(mut out, "warning_ink/warning", p.warning_ink, p.warning)?
+    check_pair(mut out, "danger_ink/danger", p.danger_ink, p.danger)?
+    check_pair(mut out, "focus_ring/bg", p.focus_ring, p.bg)?
+    check_pair(mut out, "focus_ring/surface", p.focus_ring, p.surface)?
+}
+
+/// Audits all semantic foreground/background pairs in `p` against WCAG 2.2 AA (>= 4.5:1).
+/// Returns an empty list when every pair passes.
+pub fn audit_palette_aa(p: ThemePalette) -> Vec<ContrastFailure> fails { std.Malformed } {
+    let failures: Vec<ContrastFailure> = []
+    audit_text_pairs(mut failures, p)?
+    audit_accent_pairs(mut failures, p)?
+    audit_tone_and_focus_pairs(mut failures, p)?
+    failures
+}
+
+/// Returns true when every audited pair in `p` passes WCAG 2.2 AA (>= 4.5:1).
+pub fn verify_palette_aa(p: ThemePalette) -> bool fails { std.Malformed } {
+    let failures = audit_palette_aa(p)?
+    failures.len() == 0u64
+}
+
+/// Returns true when both `t.light` and `t.dark` palettes pass WCAG 2.2 AA (>= 4.5:1).
+pub fn verify_theme_aa(t: ThemeTokens) -> bool fails { std.Malformed } {
+    let ok_light = verify_palette_aa(t.light)?
+    let ok_dark = verify_palette_aa(t.dark)?
+    ok_light && ok_dark
+}
+
+priv fn is_hex_digit(b: u8) -> bool {
+    (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 70u8) || (b >= 97u8 && b <= 102u8)
+}
+
+priv fn is_strict_hex6(s: str) -> bool {
+    let raw: [u8] = s
+    if raw.len() != 7u64 || raw[0u64] != 35u8 {
+        return false
+    }
+    let i: u64 = 1u64
+    while i < 7u64 {
+        if !is_hex_digit(raw[i]) {
+            return false
+        }
+        i = i + 1u64
+    }
+    true
+}
+
+priv fn palette_surface_hex6(p: ThemePalette) -> bool {
+    is_strict_hex6(p.bg)
+        && is_strict_hex6(p.surface)
+        && is_strict_hex6(p.surface_elevated)
+        && is_strict_hex6(p.border)
+        && is_strict_hex6(p.text)
+        && is_strict_hex6(p.text_muted)
+}
+
+priv fn palette_accent_hex6(p: ThemePalette) -> bool {
+    is_strict_hex6(p.accent)
+        && is_strict_hex6(p.accent_ink)
+        && is_strict_hex6(p.accent_text)
+        && is_strict_hex6(p.accent_secondary)
+        && is_strict_hex6(p.accent_secondary_ink)
+        && is_strict_hex6(p.focus_ring)
+}
+
+priv fn palette_tone_hex6(p: ThemePalette) -> bool {
+    is_strict_hex6(p.success)
+        && is_strict_hex6(p.success_ink)
+        && is_strict_hex6(p.warning)
+        && is_strict_hex6(p.warning_ink)
+        && is_strict_hex6(p.danger)
+        && is_strict_hex6(p.danger_ink)
+}
+
+priv fn palette_all_hex6(p: ThemePalette) -> bool {
+    palette_surface_hex6(p) && palette_accent_hex6(p) && palette_tone_hex6(p)
+}
+
+priv fn meta_fonts_non_empty(t: ThemeTokens) -> bool {
+    t.id.len() > 0u64
+        && t.display_name.len() > 0u64
+        && t.font_display.len() > 0u64
+        && t.font_body.len() > 0u64
+        && t.font_mono.len() > 0u64
+}
+
+priv fn meta_layout_non_empty(t: ThemeTokens) -> bool {
+    t.radius_sm.len() > 0u64
+        && t.radius_md.len() > 0u64
+        && t.radius_lg.len() > 0u64
+        && t.shadow_sm.len() > 0u64
+        && t.shadow_md.len() > 0u64
+}
+
+/// Verifies light/dark token parity: valid `#RRGGBB` hex colors across every token,
+/// non-empty typography/radii/shadows, and strictly lighter `light.bg` than `dark.bg`.
+pub fn verify_token_parity(t: ThemeTokens) -> bool {
+    if !meta_fonts_non_empty(t) || !meta_layout_non_empty(t) {
+        return false
+    }
+    if !palette_all_hex6(t.light) || !palette_all_hex6(t.dark) {
+        return false
+    }
+    let light_lum = try { relative_luminance(t.light.bg)? } catch { _ => -1.0 }
+    let dark_lum = try { relative_luminance(t.dark.bg)? } catch { _ => -1.0 }
+    light_lum > dark_lum && dark_lum >= 0.0
+}

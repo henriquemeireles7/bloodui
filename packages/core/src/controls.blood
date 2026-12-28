@@ -55,7 +55,7 @@ priv fn push_opt_attr(mut out: std.bytes.Bytes, name: str, value: str) {
         out.push_str(" ")
         out.push_str(name)
         out.push_str("=\"")
-        out.push_str(escape_attr(value))
+        push_escaped_attr(mut out, value)
         out.push_str("\"")
     }
 }
@@ -106,26 +106,30 @@ pub fn render_button(props: ButtonProps) -> str {
     push_opt_attr(mut out, "aria-label", props.aria_label)
     push_button_state_attrs(mut out, props, reason_id)
     out.push_str(">")
-    out.push_str(escape_html(props.label))
+    push_escaped_html(mut out, props.label)
     out.push_str("</button>")
     if has_reason {
         out.push_str("<span id=\"")
         out.push_str(reason_id)
         out.push_str("\" class=\"bui-hint\">")
-        out.push_str(escape_html(props.disabled_reason))
+        push_escaped_html(mut out, props.disabled_reason)
         out.push_str("</span>")
     }
     bytes_to_str(move out)
 }
 
-/// Renders a semantic badge with escaped text and a `data-tone` attribute.
-pub fn render_badge(label: str, tone: Tone) -> str {
-    let out = std.bytes.Bytes.with_capacity(64u64 + label.len())
+priv fn push_badge_into(mut out: std.bytes.Bytes, label: str, tone: Tone) {
     out.push_str("<span class=\"bui-badge\" data-tone=\"")
     out.push_str(tone_attr(tone))
     out.push_str("\">")
-    out.push_str(escape_html(label))
+    push_escaped_html(mut out, label)
     out.push_str("</span>")
+}
+
+/// Renders a semantic badge with escaped text and a `data-tone` attribute.
+pub fn render_badge(label: str, tone: Tone) -> str {
+    let out = std.bytes.Bytes.with_capacity(64u64 + label.len())
+    push_badge_into(mut out, label, tone)
     bytes_to_str(move out)
 }
 
@@ -156,7 +160,7 @@ pub fn render_card(tag: CardTag, tone: Tone, heading: str, body_html: str) -> st
     out.push_str("\">")
     if !heading.is_empty() {
         out.push_str("<h3 class=\"bui-card-title\">")
-        out.push_str(escape_html(heading))
+        push_escaped_html(mut out, heading)
         out.push_str("</h3>")
     }
     out.push_str(body_html)
@@ -168,21 +172,22 @@ pub fn render_card(tag: CardTag, tone: Tone, heading: str, body_html: str) -> st
 
 /// Renders an avatar with initials fallback, sanitized image URL, and proper decorative or `role="img"` semantics.
 pub fn render_avatar(name: str, img_url: str, decorative: bool) -> str {
-    let initials = escape_html(initials_of(name))
+    let initials = initials_of(name)
     let out = std.bytes.Bytes.with_capacity(128u64 + name.len() + img_url.len())
     if decorative {
         out.push_str("<span class=\"bui-avatar\" aria-hidden=\"true\">")
     } else {
         out.push_str("<span class=\"bui-avatar\" role=\"img\" aria-label=\"")
-        out.push_str(escape_attr(name))
+        push_escaped_attr(mut out, name)
         out.push_str("\">")
     }
-    out.push_str(initials)
+    push_escaped_html(mut out, initials)
     if !img_url.is_empty() {
         let safe_url = sanitize_url(img_url)
-        if safe_url != "#" {
+        let sraw: [u8] = safe_url
+        if sraw.len() > 0u64 && sraw[0u64] != 35u8 {
             out.push_str("<img class=\"bui-avatar-img\" src=\"")
-            out.push_str(escape_attr(safe_url))
+            push_escaped_attr(mut out, safe_url)
             out.push_str("\" alt=\"\"/>")
         }
     }
@@ -227,12 +232,12 @@ pub fn render_alert(tone: AlertTone, title: str, message: str) -> str {
     out.push_str("\">")
     if !title.is_empty() {
         out.push_str("<strong class=\"bui-alert-title\">")
-        out.push_str(escape_html(title))
+        push_escaped_html(mut out, title)
         out.push_str("</strong>")
     }
     if !message.is_empty() {
         out.push_str("<p class=\"bui-alert-message\">")
-        out.push_str(escape_html(message))
+        push_escaped_html(mut out, message)
         out.push_str("</p>")
     }
     out.push_str("</div>")
@@ -289,13 +294,13 @@ pub fn render_empty_state(props: EmptyStateProps) -> str {
     out.push_str("><")
     out.push_str(htag)
     out.push_str(" class=\"bui-empty-title\">")
-    out.push_str(escape_html(props.title))
+    push_escaped_html(mut out, props.title)
     out.push_str("</")
     out.push_str(htag)
     out.push_str(">")
     if !props.description.is_empty() {
         out.push_str("<p class=\"bui-empty-desc\">")
-        out.push_str(escape_html(props.description))
+        push_escaped_html(mut out, props.description)
         out.push_str("</p>")
     }
     if !props.action_html.is_empty() {

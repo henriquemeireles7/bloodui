@@ -34,7 +34,7 @@ priv fn push_field_open(mut out: std.bytes.Bytes, sid: str, label: str) {
     out.push_str("<div class=\"bui-field\"><label class=\"bui-label\" for=\"")
     out.push_str(sid)
     out.push_str("\">")
-    out.push_str(escape_html(label))
+    push_escaped_html(mut out, label)
     out.push_str("</label>")
 }
 
@@ -73,14 +73,14 @@ priv fn push_field_feedback(mut out: std.bytes.Bytes, sid: str, hint: str, error
         out.push_str("<p id=\"")
         out.push_str(sid)
         out.push_str("-hint\" class=\"bui-hint\">")
-        out.push_str(escape_html(hint))
+        push_escaped_html(mut out, hint)
         out.push_str("</p>")
     }
     if !error.is_empty() {
         out.push_str("<p id=\"")
         out.push_str(sid)
         out.push_str("-error\" class=\"bui-error\" role=\"alert\">")
-        out.push_str(escape_html(error))
+        push_escaped_html(mut out, error)
         out.push_str("</p>")
     }
     out.push_str("</div>")
@@ -96,27 +96,30 @@ priv fn push_input_value_and_attrs(
     required: bool,
 ) {
     out.push_str("\" value=\"")
-    out.push_str(escape_attr(value))
+    push_escaped_attr(mut out, value)
     out.push_str("\"")
     push_opt_attr(mut out, "placeholder", placeholder)
     push_validation_attrs(mut out, sid, hint, error, required)
     out.push_str("/>")
 }
 
-priv fn field_name_attr(name: str, sid: str) -> str {
-    if name.is_empty() { sid.clone() } else { escape_attr(name) }
+priv fn push_field_name_attr(mut out: std.bytes.Bytes, name: str, sid: str) {
+    if name.is_empty() {
+        out.push_str(sid)
+    } else {
+        push_escaped_attr(mut out, name)
+    }
 }
 
 /// Renders an accessible single-line form field with label, optional hint, and alert-role error wiring.
 pub fn render_text_input(props: FieldProps) -> str {
     let sid = sanitize_id(props.id)
-    let fname = field_name_attr(props.name, sid)
     let out = std.bytes.Bytes.with_capacity(256u64 + props.label.len() + props.value.len() + props.error.len())
     push_field_open(mut out, sid, props.label)
     out.push_str("<input id=\"")
     out.push_str(sid)
     out.push_str("\" name=\"")
-    out.push_str(fname)
+    push_field_name_attr(mut out, props.name, sid)
     out.push_str("\" type=\"")
     out.push_str(safe_input_type(props.input_type))
     out.push_str("\" class=\"bui-input")
@@ -128,21 +131,20 @@ pub fn render_text_input(props: FieldProps) -> str {
 /// Renders an accessible multi-line textarea form field with label, optional hint, and alert-role error wiring.
 pub fn render_textarea(props: FieldProps) -> str {
     let sid = sanitize_id(props.id)
-    let fname = field_name_attr(props.name, sid)
     let rows = if props.rows == 0u64 { 4u64 } else { props.rows }
     let out = std.bytes.Bytes.with_capacity(256u64 + props.label.len() + props.value.len() + props.error.len())
     push_field_open(mut out, sid, props.label)
     out.push_str("<textarea id=\"")
     out.push_str(sid)
     out.push_str("\" name=\"")
-    out.push_str(fname)
+    push_field_name_attr(mut out, props.name, sid)
     out.push_str("\" class=\"bui-input bui-textarea\" rows=\"")
     out.push_u64(rows)
     out.push_str("\"")
     push_opt_attr(mut out, "placeholder", props.placeholder)
     push_validation_attrs(mut out, sid, props.hint, props.error, props.required)
     out.push_str(">")
-    out.push_str(escape_html(props.value))
+    push_escaped_html(mut out, props.value)
     out.push_str("</textarea>")
     push_field_feedback(mut out, sid, props.hint, props.error)
     bytes_to_str(move out)
@@ -171,7 +173,7 @@ pub struct SelectProps {
 
 priv fn push_select_option(mut out: std.bytes.Bytes, opt: SelectOption, selected: str) {
     out.push_str("<option value=\"")
-    out.push_str(escape_attr(opt.value))
+    push_escaped_attr(mut out, opt.value)
     out.push_str("\"")
     if opt.value == selected {
         out.push_str(" selected")
@@ -180,20 +182,19 @@ priv fn push_select_option(mut out: std.bytes.Bytes, opt: SelectOption, selected
         out.push_str(" disabled")
     }
     out.push_str(">")
-    out.push_str(escape_html(opt.label))
+    push_escaped_html(mut out, opt.label)
     out.push_str("</option>")
 }
 
 /// Renders an accessible `<select>` form field with escaped options, selected/disabled flags, and error/hint wiring.
 pub fn render_select(props: SelectProps) -> str {
     let sid = sanitize_id(props.id)
-    let fname = field_name_attr(props.name, sid)
     let out = std.bytes.Bytes.with_capacity(256u64 + props.options.len() * 48u64)
     push_field_open(mut out, sid, props.label)
     out.push_str("<select id=\"")
     out.push_str(sid)
     out.push_str("\" name=\"")
-    out.push_str(fname)
+    push_field_name_attr(mut out, props.name, sid)
     out.push_str("\" class=\"bui-input bui-select\"")
     push_validation_attrs(mut out, sid, props.hint, props.error, props.required)
     out.push_str(">")
@@ -242,14 +243,13 @@ priv fn contact_attrs(purpose: ContactPurpose) -> (str, str, str, str) {
 /// Renders an email or phone input with locked `type`, `inputmode`, `autocomplete`, `spellcheck="false"`, and `autocapitalize="none"`.
 pub fn render_contact_field(props: ContactFieldProps) -> str {
     let sid = sanitize_id(props.id)
-    let fname = field_name_attr(props.name, sid)
     let meta = contact_attrs(props.purpose)
     let out = std.bytes.Bytes.with_capacity(288u64 + props.label.len() + props.value.len())
     push_field_open(mut out, sid, props.label)
     out.push_str("<input id=\"")
     out.push_str(sid)
     out.push_str("\" name=\"")
-    out.push_str(fname)
+    push_field_name_attr(mut out, props.name, sid)
     out.push_str("\" type=\"")
     out.push_str(meta.0)
     out.push_str("\" inputmode=\"")
@@ -279,7 +279,6 @@ pub struct CodeInputProps {
 /// Renders a single numeric OTP input (`type="text"`, `inputmode="numeric"`, `autocomplete="one-time-code"`).
 pub fn render_code_input(props: CodeInputProps) -> str {
     let sid = sanitize_id(props.id)
-    let fname = field_name_attr(props.name, sid)
     let len = if props.length == 0u64 { 6u64 } else if props.length > 12u64 { 12u64 } else { props.length }
     let cleaned = clean_code(props.value, len)
     let out = std.bytes.Bytes.with_capacity(288u64 + props.label.len() + len)
@@ -287,7 +286,7 @@ pub fn render_code_input(props: CodeInputProps) -> str {
     out.push_str("<input id=\"")
     out.push_str(sid)
     out.push_str("\" name=\"")
-    out.push_str(fname)
+    push_field_name_attr(mut out, props.name, sid)
     out.push_str("\" type=\"text\" inputmode=\"numeric\" autocomplete=\"one-time-code\" maxlength=\"")
     out.push_u64(len)
     out.push_str("\" class=\"bui-input bui-code-input\" data-bui-component=\"code-input\" value=\"")
@@ -317,19 +316,18 @@ pub struct MoneyInputProps {
 /// Renders a decimal currency input with a visual currency prefix and hint/error wiring.
 pub fn render_money_input(props: MoneyInputProps) -> str {
     let sid = sanitize_id(props.id)
-    let fname = field_name_attr(props.name, sid)
     let sym = if props.symbol.is_empty() { "$" } else { props.symbol }
     let curr = if props.currency.is_empty() { "USD" } else { props.currency }
     let out = std.bytes.Bytes.with_capacity(320u64 + props.label.len() + props.value.len())
     push_field_open(mut out, sid, props.label)
     out.push_str("<div class=\"bui-money-wrap\"><span class=\"bui-prefix\" aria-hidden=\"true\">")
-    out.push_str(escape_html(sym))
+    push_escaped_html(mut out, sym)
     out.push_str("</span><input id=\"")
     out.push_str(sid)
     out.push_str("\" name=\"")
-    out.push_str(fname)
+    push_field_name_attr(mut out, props.name, sid)
     out.push_str("\" type=\"text\" inputmode=\"decimal\" autocomplete=\"off\" class=\"bui-input bui-money-input\" data-bui-currency=\"")
-    out.push_str(escape_attr(curr))
+    push_escaped_attr(mut out, curr)
     push_input_value_and_attrs(mut out, sid, props.value, props.placeholder, props.hint, props.error, props.required)
     out.push_str("</div>")
     push_field_feedback(mut out, sid, props.hint, props.error)

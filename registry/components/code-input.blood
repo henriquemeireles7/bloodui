@@ -6,7 +6,8 @@ pub fn clean_code(typed: str, length: u64) -> str {
         return ""
     }
     let raw: [u8] = typed
-    let out = std.bytes.Bytes.with_capacity(length)
+    let cap = if length < raw.len() { length } else { raw.len() }
+    let out = std.bytes.Bytes.with_capacity(cap)
     let i: u64 = 0u64
     while i < raw.len() && out.len() < length {
         let b = raw[i]

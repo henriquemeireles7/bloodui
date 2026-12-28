@@ -34,6 +34,21 @@ pub struct SiteMeta {
     pub json_ld_html: str = ""
 }
 
+priv fn push_anchor_link(mut out: std.bytes.Bytes, cls: str, href: str, label: str, active: bool) {
+    let safe_href = bloodui.core.sanitize_url(href)
+    out.push_str("<a class=\"")
+    out.push_str(cls)
+    out.push_str("\" href=\"")
+    bloodui.core.push_escaped_attr(mut out, safe_href)
+    out.push_str("\"")
+    if active {
+        out.push_str(" aria-current=\"page\"")
+    }
+    out.push_str(">")
+    bloodui.core.push_escaped_html(mut out, label)
+    out.push_str("</a>")
+}
+
 priv fn bytes_to_str(move out: std.bytes.Bytes) -> str {
     try { std.bytes.Bytes.into_str(move out)? } catch { _ => "" }
 }
@@ -81,11 +96,12 @@ priv fn build_page_title(title: str, site_name: str) -> str {
     "${title} — ${site_name}"
 }
 
-priv fn resolve_json_ld(meta: SiteMeta, canonical: str) -> str {
+priv fn push_resolved_json_ld(mut out: std.bytes.Bytes, meta: SiteMeta, canonical: str) {
     if !meta.json_ld_html.is_empty() {
-        return meta.json_ld_html.clone()
+        out.push_str(meta.json_ld_html)
+        return
     }
-    render_json_ld(JsonLdDoc {
+    push_json_ld_into(mut out, JsonLdDoc {
         schema_type: "WebPage",
         name: meta.title.clone(),
         description: meta.description.clone(),
@@ -100,19 +116,19 @@ priv fn push_head_meta(mut out: std.bytes.Bytes, meta: SiteMeta, canonical: str)
     out.push_str("<meta charset=\"utf-8\"/>\n")
     out.push_str("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/>\n")
     out.push_str("<title>")
-    out.push_str(bloodui.core.escape_html(full_title))
+    bloodui.core.push_escaped_html(mut out, full_title)
     out.push_str("</title>\n")
     if !meta.description.is_empty() {
         out.push_str("<meta name=\"description\" content=\"")
-        out.push_str(bloodui.core.escape_attr(meta.description))
+        bloodui.core.push_escaped_attr(mut out, meta.description)
         out.push_str("\"/>\n")
     }
     if !meta.author.is_empty() {
         out.push_str("<meta name=\"author\" content=\"")
-        out.push_str(bloodui.core.escape_attr(meta.author))
+        bloodui.core.push_escaped_attr(mut out, meta.author)
         out.push_str("\"/>\n")
     }
-    let og_tags = render_open_graph_tags(OpenGraphMeta {
+    push_open_graph_tags_into(mut out, OpenGraphMeta {
         title: full_title,
         description: meta.description.clone(),
         og_type: "website",
@@ -122,8 +138,7 @@ priv fn push_head_meta(mut out: std.bytes.Bytes, meta: SiteMeta, canonical: str)
         twitter_card: if meta.og_image.is_empty() { "summary" } else { "summary_large_image" },
         twitter_handle: meta.twitter_handle.clone(),
     })
-    out.push_str(og_tags)
-    out.push_str(resolve_json_ld(meta, canonical))
+    push_resolved_json_ld(mut out, meta, canonical)
     out.push_str("\n")
 }
 

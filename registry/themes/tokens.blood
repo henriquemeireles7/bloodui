@@ -299,37 +299,113 @@ pub fn is_safe_hex_color(value: str) -> bool {
     true
 }
 
+@inline(always)
+priv fn tok_lower_byte(b: u8) -> u8 {
+    if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
+}
+
 priv fn tok_is_forbidden_css_byte(b: u8) -> bool {
-    b == 59u8
+    b < 32u8
+        || b == 127u8
+        || b == 59u8
         || b == 123u8
         || b == 125u8
         || b == 60u8
         || b == 62u8
         || b == 92u8
-        || b == 10u8
-        || b == 13u8
-        || b == 0u8
 }
 
-priv fn tok_has_forbidden_css_char(raw: [u8]) -> bool {
+priv fn tok_matches_icase_at(raw: [u8], pos: u64, pat: [u8]) -> bool {
+    let plen = pat.len()
+    if pos + plen > raw.len() {
+        return false
+    }
+    let j: u64 = 0u64
+    while j < plen {
+        if tok_lower_byte(raw[pos + j]) != pat[j] {
+            return false
+        }
+        j = j + 1u64
+    }
+    true
+}
+
+priv fn tok_starts_forbidden_comment(raw: [u8], pos: u64) -> bool {
+    if pos + 1u64 >= raw.len() {
+        return false
+    }
+    let b0 = raw[pos]
+    let b1 = raw[pos + 1u64]
+    (b0 == 47u8 && b1 == 42u8) || (b0 == 42u8 && b1 == 47u8)
+}
+
+priv fn tok_starts_forbidden_fn_or_at(raw: [u8], pos: u64, b: u8) -> bool {
+    match b {
+        47u8 => tok_starts_forbidden_comment(raw, pos)
+        42u8 => tok_starts_forbidden_comment(raw, pos)
+        117u8 => tok_matches_icase_at(raw, pos, "url(")
+        101u8 => tok_matches_icase_at(raw, pos, "expression(")
+        105u8 => tok_matches_icase_at(raw, pos, "image-set(")
+        115u8 => tok_matches_icase_at(raw, pos, "src(")
+        64u8 => tok_matches_icase_at(raw, pos, "@import") || tok_matches_icase_at(raw, pos, "@charset")
+        _ => false
+    }
+}
+
+priv fn tok_starts_forbidden_scheme_or_prop(raw: [u8], pos: u64, b: u8) -> bool {
+    match b {
+        106u8 => tok_matches_icase_at(raw, pos, "javascript:")
+        100u8 => tok_matches_icase_at(raw, pos, "data:")
+        118u8 => tok_matches_icase_at(raw, pos, "vbscript:")
+        98u8 => tok_matches_icase_at(raw, pos, "behavior:")
+        45u8 => tok_matches_icase_at(raw, pos, "-moz-binding")
+        _ => false
+    }
+}
+
+priv fn tok_is_css_quote(b: u8) -> bool {
+    b == 39u8 || b == 34u8
+}
+
+priv fn tok_has_unbalanced_css_delims(raw: [u8]) -> bool {
+    let depth: u64 = 0u64
+    let quote: u8 = 0u8
     let i: u64 = 0u64
     while i < raw.len() {
-        if tok_is_forbidden_css_byte(raw[i]) {
+        let b = raw[i]
+        if quote != 0u8 {
+            if b == quote {
+                quote = 0u8
+            }
+        } else if tok_is_css_quote(b) {
+            quote = b
+        } else if b == 40u8 {
+            depth = depth + 1u64
+        } else if b == 41u8 {
+            if depth == 0u64 {
+                return true
+            }
+            depth = depth - 1u64
+        }
+        i = i + 1u64
+    }
+    quote != 0u8 || depth != 0u64
+}
+
+priv fn tok_has_forbidden_css_payload(raw: [u8]) -> bool {
+    let i: u64 = 0u64
+    while i < raw.len() {
+        let b = raw[i]
+        if tok_is_forbidden_css_byte(b) {
+            return true
+        }
+        let lo = tok_lower_byte(b)
+        if tok_starts_forbidden_fn_or_at(raw, i, lo) || tok_starts_forbidden_scheme_or_prop(raw, i, lo) {
             return true
         }
         i = i + 1u64
     }
     false
-}
-
-priv fn tok_has_forbidden_css_token(lower: str) -> bool {
-    lower.contains("</style")
-        || lower.contains("url(")
-        || lower.contains("expression(")
-        || lower.contains("@import")
-        || lower.contains("javascript:")
-        || lower.contains("/*")
-        || lower.contains("*/")
 }
 
 /// Validates a CSS property value against CSS/HTML injection payloads, returning `fallback` if unsafe.
@@ -338,11 +414,7 @@ pub fn sanitize_css_value(value: str, fallback: str) -> str {
     if raw.len() == 0u64 || raw.len() > 256u64 {
         return fallback.clone()
     }
-    if tok_has_forbidden_css_char(raw) {
-        return fallback.clone()
-    }
-    let lower = tok_ascii_lower(value)
-    if tok_has_forbidden_css_token(lower) {
+    if tok_has_forbidden_css_payload(raw) || tok_has_unbalanced_css_delims(raw) {
         return fallback.clone()
     }
     value.clone()

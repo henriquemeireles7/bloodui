@@ -20,7 +20,7 @@ priv fn push_meta_prop(mut out: std.bytes.Bytes, prop: str, value: str) {
     out.push_str("<meta property=\"")
     out.push_str(prop)
     out.push_str("\" content=\"")
-    out.push_str(bloodui.core.escape_attr(value))
+    bloodui.core.push_escaped_attr(mut out, value)
     out.push_str("\"/>\n")
 }
 
@@ -31,7 +31,7 @@ priv fn push_meta_name(mut out: std.bytes.Bytes, name: str, value: str) {
     out.push_str("<meta name=\"")
     out.push_str(name)
     out.push_str("\" content=\"")
-    out.push_str(bloodui.core.escape_attr(value))
+    bloodui.core.push_escaped_attr(mut out, value)
     out.push_str("\"/>\n")
 }
 
@@ -43,13 +43,11 @@ priv fn safe_non_hash_url(url: str) -> str {
     if clean == "#" { "" } else { clean }
 }
 
-/// Renders escaped OpenGraph, Twitter card, and `<link rel="canonical">` meta tags.
-pub fn render_open_graph_tags(og: OpenGraphMeta) -> str {
+priv fn push_open_graph_tags_into(mut out: std.bytes.Bytes, og: OpenGraphMeta) {
     let og_type = if og.og_type.is_empty() { "website" } else { og.og_type }
     let card = if og.twitter_card.is_empty() { "summary" } else { og.twitter_card }
     let safe_url = safe_non_hash_url(og.url)
     let safe_img = safe_non_hash_url(og.image)
-    let out = std.bytes.Bytes.with_capacity(512u64)
     push_meta_prop(mut out, "og:title", og.title)
     push_meta_prop(mut out, "og:description", og.description)
     push_meta_prop(mut out, "og:type", og_type)
@@ -62,9 +60,16 @@ pub fn render_open_graph_tags(og: OpenGraphMeta) -> str {
     push_meta_name(mut out, "twitter:site", og.twitter_handle)
     if !safe_url.is_empty() {
         out.push_str("<link rel=\"canonical\" href=\"")
-        out.push_str(bloodui.core.escape_attr(safe_url))
+        bloodui.core.push_escaped_attr(mut out, safe_url)
         out.push_str("\"/>\n")
     }
+}
+
+/// Renders escaped OpenGraph, Twitter card, and `<link rel="canonical">` meta tags.
+pub fn render_open_graph_tags(og: OpenGraphMeta) -> str {
+    let cap = 384u64 + (og.title.len() + og.description.len()) * 2u64 + og.url.len() * 2u64 + og.image.len()
+    let out = std.bytes.Bytes.with_capacity(cap)
+    push_open_graph_tags_into(mut out, og)
     bytes_to_str(move out)
 }
 
@@ -90,7 +95,12 @@ priv fn push_json_ctrl(mut out: std.bytes.Bytes, b: u8) {
     out.push_byte(hex_nibble(b & 15u8))
 }
 
-priv fn push_json_byte(mut out: std.bytes.Bytes, b: u8) {
+@inline(always)
+priv fn is_json_escape_byte(b: u8) -> bool {
+    b < 32u8 || b == 34u8 || b == 92u8 || b == 60u8 || b == 62u8 || b == 38u8
+}
+
+priv fn push_json_escaped_byte(mut out: std.bytes.Bytes, b: u8) {
     match b {
         34u8 => out.push_str("\\\"")
         92u8 => out.push_str("\\\\")
@@ -100,23 +110,53 @@ priv fn push_json_byte(mut out: std.bytes.Bytes, b: u8) {
         60u8 => out.push_str("\\u003c")
         62u8 => out.push_str("\\u003e")
         38u8 => out.push_str("\\u0026")
-        _ => {
-            if b < 32u8 {
-                push_json_ctrl(mut out, b)
-            } else {
-                out.push_byte(b)
-            }
-        }
+        _ => push_json_ctrl(mut out, b)
+    }
+}
+
+priv fn is_utf8_line_sep_at(raw: [u8], i: u64) -> bool {
+    i + 2u64 < raw.len()
+        && raw[i] == 226u8
+        && raw[i + 1u64] == 128u8
+        && (raw[i + 2u64] == 168u8 || raw[i + 2u64] == 169u8)
+}
+
+priv fn push_utf8_line_sep(mut out: std.bytes.Bytes, raw: [u8], last: u64, i: u64) {
+    if i > last {
+        out.push_bytes(raw[last..i])
+    }
+    if raw[i + 2u64] == 168u8 {
+        out.push_str("\\u2028")
+    } else {
+        out.push_str("\\u2029")
     }
 }
 
 priv fn push_json_str(mut out: std.bytes.Bytes, s: str) {
     let raw: [u8] = s
+    let n = raw.len()
     out.push_byte(34u8)
+    let last: u64 = 0u64
     let i: u64 = 0u64
-    while i < raw.len() {
-        push_json_byte(mut out, raw[i])
-        i = i + 1u64
+    while i < n {
+        let b = raw[i]
+        if is_json_escape_byte(b) {
+            if i > last {
+                out.push_bytes(raw[last..i])
+            }
+            push_json_escaped_byte(mut out, b)
+            last = i + 1u64
+            i = last
+        } else if b == 226u8 && is_utf8_line_sep_at(raw, i) {
+            push_utf8_line_sep(mut out, raw, last, i)
+            last = i + 3u64
+            i = last
+        } else {
+            i = i + 1u64
+        }
+    }
+    if last < n {
+        out.push_bytes(raw[last..n])
     }
     out.push_byte(34u8)
 }
@@ -131,10 +171,8 @@ priv fn push_json_field(mut out: std.bytes.Bytes, key: str, value: str) {
     push_json_str(mut out, value)
 }
 
-/// Renders a JSON-LD `<script type="application/ld+json">` tag with `<` escaped as `\u003c` so it cannot break out of `<script>`.
-pub fn render_json_ld(doc: JsonLdDoc) -> str {
+priv fn push_json_ld_into(mut out: std.bytes.Bytes, doc: JsonLdDoc) {
     let stype = if doc.schema_type.is_empty() { "WebPage" } else { doc.schema_type }
-    let out = std.bytes.Bytes.with_capacity(320u64)
     out.push_str("<script type=\"application/ld+json\">{\"@context\":\"https://schema.org\",\"@type\":")
     push_json_str(mut out, stype)
     push_json_field(mut out, "name", doc.name)
@@ -144,6 +182,13 @@ pub fn render_json_ld(doc: JsonLdDoc) -> str {
     push_json_field(mut out, "author", doc.author)
     push_json_field(mut out, "datePublished", doc.date_published)
     out.push_str("}</script>")
+}
+
+/// Renders a JSON-LD `<script type="application/ld+json">` tag with `<` escaped as `\u003c` and U+2028/U+2029 escaped so it cannot break out of `<script>`.
+pub fn render_json_ld(doc: JsonLdDoc) -> str {
+    let cap = 256u64 + doc.name.len() + doc.description.len() + doc.url.len() + doc.image.len() + doc.author.len()
+    let out = std.bytes.Bytes.with_capacity(cap)
+    push_json_ld_into(mut out, doc)
     bytes_to_str(move out)
 }
 
@@ -156,20 +201,49 @@ pub struct SitemapEntry {
     pub priority: str = ""
 }
 
+@inline(always)
+priv fn is_xml_special(b: u8) -> bool {
+    b == 38u8 || b == 60u8 || b == 62u8 || b == 34u8 || b == 39u8
+}
+
+@inline(always)
+priv fn is_illegal_xml_ctrl(b: u8) -> bool {
+    (b < 32u8 && b != 9u8 && b != 10u8 && b != 13u8) || b == 127u8
+}
+
+priv fn push_xml_entity(mut out: std.bytes.Bytes, b: u8) {
+    match b {
+        38u8 => out.push_str("&amp;")
+        60u8 => out.push_str("&lt;")
+        62u8 => out.push_str("&gt;")
+        34u8 => out.push_str("&quot;")
+        _ => out.push_str("&apos;")
+    }
+}
+
 priv fn push_xml_escaped(mut out: std.bytes.Bytes, s: str) {
     let raw: [u8] = s
+    let n = raw.len()
+    let last: u64 = 0u64
     let i: u64 = 0u64
-    while i < raw.len() {
+    while i < n {
         let b = raw[i]
-        match b {
-            38u8 => out.push_str("&amp;")
-            60u8 => out.push_str("&lt;")
-            62u8 => out.push_str("&gt;")
-            34u8 => out.push_str("&quot;")
-            39u8 => out.push_str("&apos;")
-            _ => out.push_byte(b)
+        if is_xml_special(b) {
+            if i > last {
+                out.push_bytes(raw[last..i])
+            }
+            push_xml_entity(mut out, b)
+            last = i + 1u64
+        } else if is_illegal_xml_ctrl(b) {
+            if i > last {
+                out.push_bytes(raw[last..i])
+            }
+            last = i + 1u64
         }
         i = i + 1u64
+    }
+    if last < n {
+        out.push_bytes(raw[last..n])
     }
 }
 
@@ -186,7 +260,7 @@ priv fn push_xml_tag(mut out: std.bytes.Bytes, tag: str, value: str) {
     out.push_str(">\n")
 }
 
-/// Renders a valid XML sitemap (`sitemap.xml`) with XML entity escaping on all fields.
+/// Renders a valid XML sitemap (`sitemap.xml`) with XML entity escaping and illegal XML 1.0 control-byte stripping.
 pub fn render_sitemap_xml(entries: [SitemapEntry]) -> str {
     let out = std.bytes.Bytes.with_capacity(256u64 + entries.len() * 140u64)
     out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
@@ -218,24 +292,60 @@ pub struct RobotsConfig {
     pub sitemap_url: str = ""
 }
 
-priv fn strip_line_breaks(s: str) -> str {
+@inline(always)
+priv fn is_ctrl_byte(b: u8) -> bool {
+    b < 32u8 || b == 127u8
+}
+
+priv fn strip_ctrl_bytes(s: str) -> str {
     let raw: [u8] = s
-    let out = std.bytes.Bytes.with_capacity(raw.len())
-    let i: u64 = 0u64
-    while i < raw.len() {
-        let b = raw[i]
-        if b != 10u8 && b != 13u8 {
-            out.push_byte(b)
+    let n = raw.len()
+    let first: u64 = 0u64
+    while first < n && !is_ctrl_byte(raw[first]) {
+        first = first + 1u64
+    }
+    if first == n {
+        return s.clone()
+    }
+    let out = std.bytes.Bytes.with_capacity(n)
+    if first > 0u64 {
+        out.push_bytes(raw[0u64..first])
+    }
+    let last = first + 1u64
+    let i = last
+    while i < n {
+        if is_ctrl_byte(raw[i]) {
+            if i > last {
+                out.push_bytes(raw[last..i])
+            }
+            last = i + 1u64
         }
         i = i + 1u64
     }
+    if last < n {
+        out.push_bytes(raw[last..n])
+    }
     bytes_to_str(move out)
+}
+
+priv fn trim_ascii_str(s: str) -> str {
+    let raw: [u8] = s
+    let n = raw.len()
+    let lo: u64 = 0u64
+    while lo < n && raw[lo] <= 32u8 {
+        lo = lo + 1u64
+    }
+    let hi = n
+    while hi > lo && raw[hi - 1u64] <= 32u8 {
+        hi = hi - 1u64
+    }
+    s[lo..hi].clone()
 }
 
 priv fn push_robots_directives(mut out: std.bytes.Bytes, directive: str, paths: [str]) {
     let i: u64 = 0u64
     while i < paths.len() {
-        let clean = strip_line_breaks(paths[i])
+        let clean = strip_ctrl_bytes(paths[i])
         if !clean.is_empty() {
             out.push_str(directive)
             out.push_str(": ")
@@ -246,17 +356,18 @@ priv fn push_robots_directives(mut out: std.bytes.Bytes, directive: str, paths: 
     }
 }
 
-/// Renders a clean `robots.txt` file with line-break sanitization against directive injection.
+/// Renders a clean `robots.txt` file with C0/DEL control-byte sanitization against directive injection.
 pub fn render_robots_txt(cfg: RobotsConfig) -> str {
-    let ua = strip_line_breaks(cfg.user_agent)
+    let ua = trim_ascii_str(strip_ctrl_bytes(cfg.user_agent))
     let agent = if ua.is_empty() { "*" } else { ua }
-    let out = std.bytes.Bytes.with_capacity(192u64)
+    let cap = 128u64 + (cfg.allow_paths.len() + cfg.disallow_paths.len()) * 32u64 + cfg.sitemap_url.len()
+    let out = std.bytes.Bytes.with_capacity(cap)
     out.push_str("User-agent: ")
     out.push_str(agent)
     out.push_str("\n")
     push_robots_directives(mut out, "Allow", cfg.allow_paths.view_of())
     push_robots_directives(mut out, "Disallow", cfg.disallow_paths.view_of())
-    let sm = safe_non_hash_url(strip_line_breaks(cfg.sitemap_url))
+    let sm = safe_non_hash_url(strip_ctrl_bytes(cfg.sitemap_url))
     if !sm.is_empty() {
         out.push_str("\nSitemap: ")
         out.push_str(sm)
@@ -282,17 +393,81 @@ pub struct LlmsTxtConfig {
     pub links: Vec<LlmsDocLink> = []
 }
 
+@inline(always)
+priv fn is_llms_title_drop(b: u8) -> bool {
+    is_ctrl_byte(b) || b == 91u8 || b == 93u8
+}
+
+@inline(always)
+priv fn is_llms_url_drop(b: u8) -> bool {
+    b <= 32u8 || b == 127u8 || b == 40u8 || b == 41u8
+}
+
+priv fn push_filtered_llms_title(mut out: std.bytes.Bytes, s: str) {
+    let raw: [u8] = s
+    let n = raw.len()
+    let last: u64 = 0u64
+    let i: u64 = 0u64
+    while i < n {
+        if is_llms_title_drop(raw[i]) {
+            if i > last {
+                out.push_bytes(raw[last..i])
+            }
+            last = i + 1u64
+        }
+        i = i + 1u64
+    }
+    if last < n {
+        out.push_bytes(raw[last..n])
+    }
+}
+
+priv fn sanitize_llms_url(url: str) -> str {
+    let checked = safe_non_hash_url(url)
+    if checked.is_empty() {
+        return ""
+    }
+    let raw: [u8] = checked
+    let n = raw.len()
+    let first: u64 = 0u64
+    while first < n && !is_llms_url_drop(raw[first]) {
+        first = first + 1u64
+    }
+    if first == n {
+        return checked
+    }
+    let out = std.bytes.Bytes.with_capacity(n)
+    if first > 0u64 {
+        out.push_bytes(raw[0u64..first])
+    }
+    let last = first + 1u64
+    let i = last
+    while i < n {
+        if is_llms_url_drop(raw[i]) {
+            if i > last {
+                out.push_bytes(raw[last..i])
+            }
+            last = i + 1u64
+        }
+        i = i + 1u64
+    }
+    if last < n {
+        out.push_bytes(raw[last..n])
+    }
+    bytes_to_str(move out)
+}
+
 priv fn push_llms_link(mut out: std.bytes.Bytes, item: LlmsDocLink) {
-    let safe_url = safe_non_hash_url(strip_line_breaks(item.url))
+    let safe_url = sanitize_llms_url(item.url)
     if safe_url.is_empty() {
         return
     }
     out.push_str("- [")
-    out.push_str(strip_line_breaks(item.title))
+    push_filtered_llms_title(mut out, item.title)
     out.push_str("](")
     out.push_str(safe_url)
     out.push_str(")")
-    let sum = strip_line_breaks(item.summary)
+    let sum = strip_ctrl_bytes(item.summary)
     if !sum.is_empty() {
         out.push_str(": ")
         out.push_str(sum)
@@ -302,13 +477,14 @@ priv fn push_llms_link(mut out: std.bytes.Bytes, item: LlmsDocLink) {
 
 /// Renders a machine-readable `llms.txt` summary with project overview and sanitized documentation links.
 pub fn render_llms_txt(cfg: LlmsTxtConfig) -> str {
-    let out = std.bytes.Bytes.with_capacity(256u64 + cfg.links.len() * 96u64)
+    let cap = 256u64 + cfg.project_name.len() + cfg.tagline.len() + cfg.overview.len() + cfg.links.len() * 96u64
+    let out = std.bytes.Bytes.with_capacity(cap)
     out.push_str("# ")
-    out.push_str(strip_line_breaks(cfg.project_name))
+    out.push_str(strip_ctrl_bytes(cfg.project_name))
     out.push_str("\n")
     if !cfg.tagline.is_empty() {
         out.push_str("\n> ")
-        out.push_str(strip_line_breaks(cfg.tagline))
+        out.push_str(strip_ctrl_bytes(cfg.tagline))
         out.push_str("\n")
     }
     if !cfg.overview.is_empty() {

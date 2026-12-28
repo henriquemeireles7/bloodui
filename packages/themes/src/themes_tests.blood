@@ -270,3 +270,56 @@ test "emit_palette_vars and emit_theme_vars_css have zero token drift across all
         assert vars.contains("--bui-shadow-md: ${t.shadow_md};")
     }
 }
+
+test "pre-baked emit_theme_css matches emit_custom_theme_css byte-for-byte for all 3 presets" {
+    let ids = all_preset_ids()
+    for id in ids {
+        assert emit_theme_css(id) == emit_custom_theme_css(preset_tokens(id))
+    }
+}
+
+test "SRGB_LINEAR_LUT matches WCAG sRGB linearization formula within 1e-15 for all 256 channels" {
+    let i: u64 = 0u64
+    while i < 256u64 {
+        let c = i.to_u8()
+        let v = c.to_f64() / 255.0
+        let expected = if v <= 0.04045 {
+            v / 12.92
+        } else {
+            std.f64.pow((v + 0.055) / 1.055, 2.4)
+        }
+        let actual = srgb_channel_linear(c)
+        let diff = if actual >= expected { actual - expected } else { expected - actual }
+        assert diff < 1e-15
+        i = i + 1u64
+    }
+}
+
+test "ten-rounds hardening: sanitize_css_value blocks C0/DEL, unbalanced delims, and dangerous CSS tokens" {
+    let ff = std.bytes.Bytes.with_capacity(8u64)
+    ff.push_str("12px")
+    ff.push_byte(12u8)
+    let ff_str = try { std.bytes.Bytes.into_str(move ff)? } catch { _ => "" }
+    assert sanitize_css_value(ff_str, "6px") == "6px"
+
+    let del_b = std.bytes.Bytes.with_capacity(8u64)
+    del_b.push_str("12px")
+    del_b.push_byte(127u8)
+    let del_str = try { std.bytes.Bytes.into_str(move del_b)? } catch { _ => "" }
+    assert sanitize_css_value(del_str, "6px") == "6px"
+
+    assert sanitize_css_value("calc(1px", "6px") == "6px"
+    assert sanitize_css_value("1px)", "6px") == "6px"
+    assert sanitize_css_value("'unclosed", "sans-serif") == "sans-serif"
+    assert sanitize_css_value("\"unclosed", "sans-serif") == "sans-serif"
+    assert sanitize_css_value("image-set(a 1x)", "none") == "none"
+    assert sanitize_css_value("src('x')", "none") == "none"
+    assert sanitize_css_value("@charset 'utf-8'", "none") == "none"
+    assert sanitize_css_value("behavior:x", "none") == "none"
+    assert sanitize_css_value("-moz-binding:x", "none") == "none"
+    assert sanitize_css_value("data:text/css,a", "none") == "none"
+    assert sanitize_css_value("vbscript:msgbox(1)", "none") == "none"
+
+    assert sanitize_css_value("0 1px 2px rgba(15, 23, 42, 0.06)", "none") == "0 1px 2px rgba(15, 23, 42, 0.06)"
+    assert sanitize_css_value("'Inter', sans-serif", "sans-serif") == "'Inter', sans-serif"
+}

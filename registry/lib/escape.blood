@@ -202,11 +202,37 @@ priv fn esc_has_colon_in_scheme(raw: [u8]) -> bool {
     false
 }
 
+priv fn esc_has_entity_in_scheme(raw: [u8]) -> bool {
+    let n = raw.len()
+    let i: u64 = 0u64
+    while i + 1u64 < n {
+        let b = raw[i]
+        if b == 38u8 && raw[i + 1u64] == 35u8 {
+            return true
+        }
+        if b == 47u8 || b == 63u8 || b == 35u8 {
+            return false
+        }
+        i = i + 1u64
+    }
+    false
+}
+
+priv fn esc_is_safe_slash_path(raw: [u8]) -> bool {
+    if raw.len() > 1u64 && (raw[1u64] == 47u8 || raw[1u64] == 92u8) {
+        return false
+    }
+    true
+}
+
 priv fn esc_is_safe_url_slice(raw: [u8]) -> bool {
     if raw.len() == 0u64 || esc_has_ctrl_byte(raw) {
         return false
     }
-    if raw[0u64] == 47u8 || raw[0u64] == 35u8 {
+    if raw[0u64] == 47u8 {
+        return esc_is_safe_slash_path(raw)
+    }
+    if raw[0u64] == 35u8 {
         return true
     }
     let https_p: [u8] = "https://"
@@ -215,7 +241,7 @@ priv fn esc_is_safe_url_slice(raw: [u8]) -> bool {
     if esc_starts_with_icase(raw, https_p) || esc_starts_with_icase(raw, http_p) || esc_starts_with_icase(raw, mailto_p) {
         return true
     }
-    !esc_has_colon_in_scheme(raw)
+    !esc_has_colon_in_scheme(raw) && !esc_has_entity_in_scheme(raw)
 }
 
 /// Sanitizes a URL for safe use in `href` or `src` attributes, blocking unsafe schemes like `javascript:`, `data:`, and `vbscript:`.

@@ -53,9 +53,9 @@ priv fn ap_push_details(mut out: std.bytes.Bytes, details: [KeyVal]) {
 }
 
 priv fn ap_push_actions(mut out: std.bytes.Bytes, sid: str, props: ApprovalPanelProps) {
-    let any_busy = !props.busy_action.is_empty()
     let approve_busy = props.busy_action == "approve"
     let reject_busy = props.busy_action == "reject"
+    let any_busy = approve_busy || reject_busy
     let approve_lbl = if props.approve_label.is_empty() { "Approve" } else { props.approve_label.clone() }
     let reject_lbl = if props.reject_label.is_empty() { "Reject" } else { props.reject_label.clone() }
     out.push_str("<div class=\"bui-approval-actions\">")

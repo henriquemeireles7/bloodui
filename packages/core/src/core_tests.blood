@@ -415,3 +415,60 @@ test "edge cases: XSS injection across inputs, overlays, tables, plans, approval
     assert ap_rej.contains("Rejected")
     assert !ap_rej.contains("bui-approval-actions")
 }
+
+test "ten-rounds hardening: sanitize_url blocks entity smuggling and open redirects" {
+    assert sanitize_url("&#106;avascript:alert(1)") == "#"
+    assert sanitize_url("&#x6a;avascript:alert(1)") == "#"
+    assert sanitize_url("javascript&#58;alert(1)") == "#"
+    assert sanitize_url("//evil.com/phish") == "#"
+    assert sanitize_url("///evil.com") == "#"
+    assert sanitize_url("/\\evil.com") == "#"
+    assert sanitize_url("/") == "/"
+    assert sanitize_url("/docs/start") == "/docs/start"
+    assert sanitize_url("https://example.com/a?x=1&#2") == "https://example.com/a?x=1&#2"
+
+    let out = std.bytes.Bytes.with_capacity(64u64)
+    push_escaped_html(mut out, "<b>&\"x\"</b>")
+    assert bytes_to_str(move out) == "&lt;b&gt;&amp;&quot;x&quot;&lt;/b&gt;"
+    let out2 = std.bytes.Bytes.with_capacity(64u64)
+    push_escaped_attr(mut out2, "`tick`")
+    assert bytes_to_str(move out2) == "&#96;tick&#96;"
+}
+
+test "ten-rounds hardening: format overflow, clean_code capacity, initials ctrl, and state guards" {
+    let i64_min: i64 = -9223372036854775807i64 - 1i64
+    assert format_metric_i64(.Some(i64_min), "", "") == "-9223372036854775808"
+    assert format_money_cents(.Some(i64_min), "$", "") == "-$92233720368547758.08"
+
+    assert format_metric_f64(.Some(1e300), 2u64, "ms", "") == "—"
+    assert format_metric_f64(.Some(-1e300), 2u64, "ms", "N/A") == "N/A"
+    assert clean_code("123", 100_000_000u64) == "123"
+
+    let vt_bytes = std.bytes.Bytes.with_capacity(8u64)
+    vt_bytes.push_byte(11u8)
+    vt_bytes.push_str("Foo")
+    let vt_name = bytes_to_str(move vt_bytes)
+    assert initials_of(vt_name) == "F"
+
+    let av_frag = render_avatar("Ana Costa", "#section", false)
+    assert !av_frag.contains("<img")
+
+    let ap_typo = render_approval_panel(ApprovalPanelProps {
+        id: "ap-typo",
+        title: "Refund",
+        status: .Waiting,
+        busy_action: "apprve",
+    })
+    assert !ap_typo.contains("aria-disabled=\"true\"")
+    assert !ap_typo.contains("aria-busy=\"true\"")
+
+    let multi_picker = render_plan_picker(PlanPickerProps {
+        id: "dup",
+        plans: [
+            PlanOption { id: "a", name: "A", total: "$10", selected: true },
+            PlanOption { id: "b", name: "B", total: "$20", selected: true },
+        ],
+    })
+    assert multi_picker.contains("for=\"dup-opt-a\" data-selected=\"true\"")
+    assert multi_picker.contains("for=\"dup-opt-b\" data-selected=\"false\"")
+}

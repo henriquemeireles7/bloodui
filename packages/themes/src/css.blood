@@ -21,23 +21,109 @@ pub fn is_safe_hex_color(value: str) -> bool {
     true
 }
 
+@inline(always)
+priv fn css_lower_byte(b: u8) -> u8 {
+    if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
+}
+
 priv fn is_forbidden_css_byte(b: u8) -> bool {
-    b == 59u8
+    b < 32u8
+        || b == 127u8
+        || b == 59u8
         || b == 123u8
         || b == 125u8
         || b == 60u8
         || b == 62u8
         || b == 92u8
-        || b == 10u8
-        || b == 13u8
-        || b == 0u8
 }
 
-priv fn has_forbidden_css_char(raw: [u8]) -> bool {
+priv fn matches_icase_at(raw: [u8], pos: u64, pat: [u8]) -> bool {
+    let plen = pat.len()
+    if pos + plen > raw.len() {
+        return false
+    }
+    let j: u64 = 0u64
+    while j < plen {
+        if css_lower_byte(raw[pos + j]) != pat[j] {
+            return false
+        }
+        j = j + 1u64
+    }
+    true
+}
+
+priv fn starts_forbidden_css_comment(raw: [u8], pos: u64) -> bool {
+    if pos + 1u64 >= raw.len() {
+        return false
+    }
+    let b0 = raw[pos]
+    let b1 = raw[pos + 1u64]
+    (b0 == 47u8 && b1 == 42u8) || (b0 == 42u8 && b1 == 47u8)
+}
+
+priv fn starts_forbidden_css_fn_or_at(raw: [u8], pos: u64, b: u8) -> bool {
+    match b {
+        47u8 => starts_forbidden_css_comment(raw, pos)
+        42u8 => starts_forbidden_css_comment(raw, pos)
+        117u8 => matches_icase_at(raw, pos, "url(")
+        101u8 => matches_icase_at(raw, pos, "expression(")
+        105u8 => matches_icase_at(raw, pos, "image-set(")
+        115u8 => matches_icase_at(raw, pos, "src(")
+        64u8 => matches_icase_at(raw, pos, "@import") || matches_icase_at(raw, pos, "@charset")
+        _ => false
+    }
+}
+
+priv fn starts_forbidden_css_scheme_or_prop(raw: [u8], pos: u64, b: u8) -> bool {
+    match b {
+        106u8 => matches_icase_at(raw, pos, "javascript:")
+        100u8 => matches_icase_at(raw, pos, "data:")
+        118u8 => matches_icase_at(raw, pos, "vbscript:")
+        98u8 => matches_icase_at(raw, pos, "behavior:")
+        45u8 => matches_icase_at(raw, pos, "-moz-binding")
+        _ => false
+    }
+}
+
+priv fn is_css_quote(b: u8) -> bool {
+    b == 39u8 || b == 34u8
+}
+
+priv fn has_unbalanced_css_delims(raw: [u8]) -> bool {
+    let depth: u64 = 0u64
+    let quote: u8 = 0u8
+    let i: u64 = 0u64
+    while i < raw.len() {
+        let b = raw[i]
+        if quote != 0u8 {
+            if b == quote {
+                quote = 0u8
+            }
+        } else if is_css_quote(b) {
+            quote = b
+        } else if b == 40u8 {
+            depth = depth + 1u64
+        } else if b == 41u8 {
+            if depth == 0u64 {
+                return true
+            }
+            depth = depth - 1u64
+        }
+        i = i + 1u64
+    }
+    quote != 0u8 || depth != 0u64
+}
+
+priv fn has_forbidden_css_payload(raw: [u8]) -> bool {
     let n = raw.len()
     let i: u64 = 0u64
     while i < n {
-        if is_forbidden_css_byte(raw[i]) {
+        let b = raw[i]
+        if is_forbidden_css_byte(b) {
+            return true
+        }
+        let lo = css_lower_byte(b)
+        if starts_forbidden_css_fn_or_at(raw, i, lo) || starts_forbidden_css_scheme_or_prop(raw, i, lo) {
             return true
         }
         i = i + 1u64
@@ -45,29 +131,16 @@ priv fn has_forbidden_css_char(raw: [u8]) -> bool {
     false
 }
 
-priv fn has_forbidden_css_token(lower: str) -> bool {
-    lower.contains("</style")
-        || lower.contains("url(")
-        || lower.contains("expression(")
-        || lower.contains("@import")
-        || lower.contains("javascript:")
-        || lower.contains("/*")
-        || lower.contains("*/")
-}
-
 /// Validates a custom CSS property value against CSS/HTML injection payloads.
-/// Returns `fallback` when `value` is empty or contains forbidden tokens
-/// (`;`, `{`, `}`, `<`, `>`, `\`, `</style`, `url(`, `expression(`, `@import`, `/*`, `*/`).
+/// Returns `fallback` when `value` is empty, has unbalanced `()`/`''`/`""`, or contains
+/// forbidden bytes/tokens (`C0/DEL`, `;`, `{`, `}`, `<`, `>`, `\`, `url(`, `image-set(`, `src(`,
+/// `expression(`, `@import`, `@charset`, `behavior:`, `-moz-binding`, `javascript:`, `data:`, `vbscript:`, `/*`, `*/`).
 pub fn sanitize_css_value(value: str, fallback: str) -> str {
     let raw: [u8] = value
     if raw.len() == 0u64 || raw.len() > 256u64 {
         return fallback.clone()
     }
-    if has_forbidden_css_char(raw) {
-        return fallback.clone()
-    }
-    let lower = ascii_lower(value)
-    if has_forbidden_css_token(lower) {
+    if has_forbidden_css_payload(raw) || has_unbalanced_css_delims(raw) {
         return fallback.clone()
     }
     value.clone()
@@ -128,14 +201,13 @@ priv fn push_typography_and_layout_vars(mut out: std.bytes.Bytes, t: ThemeTokens
     push_var(mut out, "shadow-md", sanitize_css_value(t.shadow_md, "none"))
 }
 
-/// Emits `:root`, `[data-theme="light"]`, `[data-theme="dark"]`, and
-/// `@media (prefers-color-scheme: dark)` CSS variable blocks for `t`.
-pub fn emit_theme_vars_css(t: ThemeTokens) -> str {
-    let out = std.bytes.Bytes.with_capacity(3072u64)
+priv fn push_theme_vars_into(mut out: std.bytes.Bytes, t: ThemeTokens) {
     let default_is_dark = match t.default_mode {
         .Dark => true
         .Light => false
     }
+    let light_vars = emit_palette_vars(t.light)
+    let dark_vars = emit_palette_vars(t.dark)
     out.push_str(":root {\n")
     if default_is_dark {
         out.push_str("  color-scheme: dark;\n")
@@ -144,36 +216,45 @@ pub fn emit_theme_vars_css(t: ThemeTokens) -> str {
     }
     push_typography_and_layout_vars(mut out, t)
     if default_is_dark {
-        push_palette_vars_into(mut out, t.dark)
+        out.push_str(dark_vars)
     } else {
-        push_palette_vars_into(mut out, t.light)
+        out.push_str(light_vars)
     }
     out.push_str("}\n[data-theme=\"light\"] {\n  color-scheme: light;\n")
-    push_palette_vars_into(mut out, t.light)
+    out.push_str(light_vars)
     out.push_str("}\n[data-theme=\"dark\"] {\n  color-scheme: dark;\n")
-    push_palette_vars_into(mut out, t.dark)
+    out.push_str(dark_vars)
     out.push_str("}\n@media (prefers-color-scheme: dark) {\n  :root:not([data-theme=\"light\"]) {\n  color-scheme: dark;\n")
-    push_palette_vars_into(mut out, t.dark)
+    out.push_str(dark_vars)
     out.push_str("  }\n}\n")
+}
+
+/// Emits `:root`, `[data-theme="light"]`, `[data-theme="dark"]`, and
+/// `@media (prefers-color-scheme: dark)` CSS variable blocks for `t`.
+pub fn emit_theme_vars_css(t: ThemeTokens) -> str {
+    let out = std.bytes.Bytes.with_capacity(3072u64)
+    push_theme_vars_into(mut out, t)
     try { std.bytes.Bytes.into_str(move out)? } catch { _ => "" }
 }
 
 /// Emits the complete, responsive `.bui-*` component and site stylesheet.
 pub fn emit_component_css() -> str {
-    build_component_css()
+    COMPONENT_CSS
 }
 
 /// Emits the full theme CSS (custom properties + `.bui-*` stylesheet) for a custom `ThemeTokens`.
 pub fn emit_custom_theme_css(t: ThemeTokens) -> str {
-    let vars = emit_theme_vars_css(t)
-    let comps = emit_component_css()
-    let out = std.bytes.Bytes.with_capacity(vars.len() + comps.len())
-    out.push_str(vars)
-    out.push_str(comps)
+    let out = std.bytes.Bytes.with_capacity(25600u64)
+    push_theme_vars_into(mut out, t)
+    out.push_str(COMPONENT_CSS)
     try { std.bytes.Bytes.into_str(move out)? } catch { _ => "" }
 }
 
 /// Emits the full theme CSS (custom properties + `.bui-*` stylesheet) for a starter preset.
 pub fn emit_theme_css(preset: ThemePresetId) -> str {
-    emit_custom_theme_css(preset_tokens(preset))
+    match preset {
+        .Paper => PAPER_THEME_CSS
+        .Obsidian => OBSIDIAN_THEME_CSS
+        .Forest => FOREST_THEME_CSS
+    }
 }

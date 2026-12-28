@@ -76,29 +76,41 @@ pub fn render_seo_head(meta: SeoMeta) -> str {
     bui_bytes_to_str(move out)
 }
 
+priv fn seo_is_utf8_line_sep(raw: [u8], i: u64) -> bool {
+    i + 2u64 < raw.len()
+        && raw[i] == 226u8
+        && raw[i + 1u64] == 128u8
+        && (raw[i + 2u64] == 168u8 || raw[i + 2u64] == 169u8)
+}
+
 priv fn seo_push_json_str(mut out: std.bytes.Bytes, s: str) {
     let raw: [u8] = s
     out.push_byte(34u8)
     let i: u64 = 0u64
     while i < raw.len() {
         let b = raw[i]
-        match b {
-            34u8 => out.push_str("\\\"")
-            92u8 => out.push_str("\\\\")
-            10u8 => out.push_str("\\n")
-            13u8 => out.push_str("\\r")
-            9u8 => out.push_str("\\t")
-            60u8 => out.push_str("\\u003c")
-            62u8 => out.push_str("\\u003e")
-            38u8 => out.push_str("\\u0026")
-            _ => if b >= 32u8 { out.push_byte(b) }
+        if b == 226u8 && seo_is_utf8_line_sep(raw, i) {
+            out.push_str(if raw[i + 2u64] == 168u8 { "\\u2028" } else { "\\u2029" })
+            i = i + 3u64
+        } else {
+            match b {
+                34u8 => out.push_str("\\\"")
+                92u8 => out.push_str("\\\\")
+                10u8 => out.push_str("\\n")
+                13u8 => out.push_str("\\r")
+                9u8 => out.push_str("\\t")
+                60u8 => out.push_str("\\u003c")
+                62u8 => out.push_str("\\u003e")
+                38u8 => out.push_str("\\u0026")
+                _ => if b >= 32u8 { out.push_byte(b) }
+            }
+            i = i + 1u64
         }
-        i = i + 1u64
     }
     out.push_byte(34u8)
 }
 
-/// Renders a `<script type="application/ld+json">` SoftwareApplication block with JSON and `</script>` escaping.
+/// Renders a `<script type="application/ld+json">` SoftwareApplication block with JSON, U+2028/U+2029, and `</script>` escaping.
 pub fn render_json_ld_webapp(name: str, description: str, url: str) -> str {
     let out = std.bytes.Bytes.with_capacity(256u64 + name.len() + description.len() + url.len())
     out.push_str("<script type=\"application/ld+json\">{\"@context\":\"https://schema.org\",\"@type\":\"SoftwareApplication\",\"name\":")
@@ -111,6 +123,26 @@ pub fn render_json_ld_webapp(name: str, description: str, url: str) -> str {
     bui_bytes_to_str(move out)
 }
 
+priv fn seo_push_xml_escaped(mut out: std.bytes.Bytes, s: str) {
+    let raw: [u8] = s
+    let i: u64 = 0u64
+    while i < raw.len() {
+        let b = raw[i]
+        let illegal = (b < 32u8 && b != 9u8 && b != 10u8 && b != 13u8) || b == 127u8
+        if !illegal {
+            match b {
+                38u8 => out.push_str("&amp;")
+                60u8 => out.push_str("&lt;")
+                62u8 => out.push_str("&gt;")
+                34u8 => out.push_str("&quot;")
+                39u8 => out.push_str("&apos;")
+                _ => out.push_byte(b)
+            }
+        }
+        i = i + 1u64
+    }
+}
+
 /// Renders a valid XML `sitemap.xml` document from `entries`.
 pub fn render_sitemap_xml(entries: [SitemapEntry]) -> str {
     let out = std.bytes.Bytes.with_capacity(192u64 + entries.len() * 128u64)
@@ -119,16 +151,16 @@ pub fn render_sitemap_xml(entries: [SitemapEntry]) -> str {
     while i < entries.len() {
         let e = entries[i]
         out.push_str("  <url><loc>")
-        out.push_str(escape_html(sanitize_url(e.loc)))
+        seo_push_xml_escaped(mut out, sanitize_url(e.loc))
         out.push_str("</loc>")
         if !e.lastmod.is_empty() {
             out.push_str("<lastmod>")
-            out.push_str(escape_html(e.lastmod))
+            seo_push_xml_escaped(mut out, e.lastmod)
             out.push_str("</lastmod>")
         }
         if !e.changefreq.is_empty() {
             out.push_str("<changefreq>")
-            out.push_str(escape_html(e.changefreq))
+            seo_push_xml_escaped(mut out, e.changefreq)
             out.push_str("</changefreq>")
         }
         out.push_str("</url>\n")
@@ -138,13 +170,45 @@ pub fn render_sitemap_xml(entries: [SitemapEntry]) -> str {
     bui_bytes_to_str(move out)
 }
 
-priv fn seo_strip_newlines(s: str) -> str {
+priv fn seo_strip_ctrl(s: str) -> str {
     let raw: [u8] = s
     let out = std.bytes.Bytes.with_capacity(raw.len())
     let i: u64 = 0u64
     while i < raw.len() {
         let b = raw[i]
-        if b != 10u8 && b != 13u8 {
+        if b >= 32u8 && b != 127u8 {
+            out.push_byte(b)
+        }
+        i = i + 1u64
+    }
+    bui_bytes_to_str(move out)
+}
+
+priv fn seo_sanitize_llms_title(s: str) -> str {
+    let raw: [u8] = s
+    let out = std.bytes.Bytes.with_capacity(raw.len())
+    let i: u64 = 0u64
+    while i < raw.len() {
+        let b = raw[i]
+        if b >= 32u8 && b != 127u8 && b != 91u8 && b != 93u8 {
+            out.push_byte(b)
+        }
+        i = i + 1u64
+    }
+    bui_bytes_to_str(move out)
+}
+
+priv fn seo_sanitize_llms_url(url: str) -> str {
+    let clean = sanitize_url(url)
+    if clean == "#" {
+        return ""
+    }
+    let raw: [u8] = clean
+    let out = std.bytes.Bytes.with_capacity(raw.len())
+    let i: u64 = 0u64
+    while i < raw.len() {
+        let b = raw[i]
+        if b > 32u8 && b != 127u8 && b != 40u8 && b != 41u8 {
             out.push_byte(b)
         }
         i = i + 1u64
@@ -162,15 +226,18 @@ pub fn render_robots_txt(sitemap_url: str, disallow: [str]) -> str {
         let i: u64 = 0u64
         while i < disallow.len() {
             out.push_str("Disallow: ")
-            out.push_str(seo_strip_newlines(disallow[i]))
+            out.push_str(seo_strip_ctrl(disallow[i]))
             out.push_str("\n")
             i = i + 1u64
         }
     }
     if !sitemap_url.is_empty() {
-        out.push_str("Sitemap: ")
-        out.push_str(seo_strip_newlines(sanitize_url(sitemap_url)))
-        out.push_str("\n")
+        let sm = sanitize_url(seo_strip_ctrl(sitemap_url))
+        if sm != "#" {
+            out.push_str("Sitemap: ")
+            out.push_str(sm)
+            out.push_str("\n")
+        }
     }
     bui_bytes_to_str(move out)
 }
@@ -179,11 +246,11 @@ pub fn render_robots_txt(sitemap_url: str, disallow: [str]) -> str {
 pub fn render_llms_txt(site_name: str, summary: str, docs: [LlmsDocLink]) -> str {
     let out = std.bytes.Bytes.with_capacity(256u64 + summary.len() + docs.len() * 96u64)
     out.push_str("# ")
-    out.push_str(seo_strip_newlines(site_name))
+    out.push_str(seo_strip_ctrl(site_name))
     out.push_str("\n\n")
     if !summary.is_empty() {
         out.push_str("> ")
-        out.push_str(seo_strip_newlines(summary))
+        out.push_str(seo_strip_ctrl(summary))
         out.push_str("\n\n")
     }
     if docs.len() > 0u64 {
@@ -191,16 +258,19 @@ pub fn render_llms_txt(site_name: str, summary: str, docs: [LlmsDocLink]) -> str
         let i: u64 = 0u64
         while i < docs.len() {
             let d = docs[i]
-            out.push_str("- [")
-            out.push_str(seo_strip_newlines(d.title))
-            out.push_str("](")
-            out.push_str(seo_strip_newlines(sanitize_url(d.url)))
-            out.push_str(")")
-            if !d.summary.is_empty() {
-                out.push_str(": ")
-                out.push_str(seo_strip_newlines(d.summary))
+            let safe_url = seo_sanitize_llms_url(d.url)
+            if !safe_url.is_empty() {
+                out.push_str("- [")
+                out.push_str(seo_sanitize_llms_title(d.title))
+                out.push_str("](")
+                out.push_str(safe_url)
+                out.push_str(")")
+                if !d.summary.is_empty() {
+                    out.push_str(": ")
+                    out.push_str(seo_strip_ctrl(d.summary))
+                }
+                out.push_str("\n")
             }
-            out.push_str("\n")
             i = i + 1u64
         }
     }

@@ -73,7 +73,11 @@ pub fn format_metric_f64(val: Option<f64>, decimals: u64, unit: str, unknown_lab
             let scale = pow10_u64(d)
             let neg = v < 0.0
             let abs_v = if neg { -v } else { v }
-            let scaled = (abs_v * scale.to_f64() + 0.5).to_u64()
+            let scaled_f = abs_v * scale.to_f64() + 0.5
+            if !std.f64.is_finite(scaled_f) || scaled_f >= 18446744073709549568.0 {
+                return unknown_text(unknown_label)
+            }
+            let scaled = scaled_f.to_u64()
             let whole = scaled / scale
             let frac = scaled % scale
             let out = std.bytes.Bytes.with_capacity(32u64 + unit.len())
@@ -126,7 +130,8 @@ pub fn clean_code(typed: str, length: u64) -> str {
         return ""
     }
     let raw: [u8] = typed
-    let out = std.bytes.Bytes.with_capacity(length)
+    let cap = if length < raw.len() { length } else { raw.len() }
+    let out = std.bytes.Bytes.with_capacity(cap)
     let i: u64 = 0u64
     while i < raw.len() && out.len() < length {
         let b = raw[i]
@@ -139,7 +144,7 @@ pub fn clean_code(typed: str, length: u64) -> str {
 }
 
 priv fn is_ascii_ws(b: u8) -> bool {
-    b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8
+    b <= 32u8 || b == 127u8
 }
 
 priv fn utf8_char_len(b: u8) -> u64 {
@@ -161,6 +166,10 @@ priv fn push_initial_char(mut out: std.bytes.Bytes, raw: [u8], pos: u64) {
     if b < 128u8 {
         let up = if b >= 97u8 && b <= 122u8 { b - 32u8 } else { b }
         out.push_byte(up)
+        return
+    }
+    if b < 192u8 {
+        out.push_byte(63u8)
         return
     }
     let clen = utf8_char_len(b)

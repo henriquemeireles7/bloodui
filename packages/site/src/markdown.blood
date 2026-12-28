@@ -21,8 +21,7 @@ priv fn split_lines(md: str) -> Vec<str> {
     lines
 }
 
-priv fn trim_spaces(line: str) -> str {
-    let raw: [u8] = line
+priv fn trim_bounds(raw: [u8]) -> (u64, u64) {
     let n = raw.len()
     let s: u64 = 0u64
     while s < n && (raw[s] == 32u8 || raw[s] == 9u8) {
@@ -32,11 +31,13 @@ priv fn trim_spaces(line: str) -> str {
     while e > s && (raw[e - 1u64] == 32u8 || raw[e - 1u64] == 9u8) {
         e = e - 1u64
     }
-    line[s..e].clone()
+    (s, e)
 }
 
 priv fn is_blank_line(line: str) -> bool {
-    trim_spaces(line).is_empty()
+    let raw: [u8] = line
+    let b = trim_bounds(raw)
+    b.0 == b.1
 }
 
 priv fn heading_level(line: str) -> u64 {
@@ -54,36 +55,46 @@ priv fn heading_level(line: str) -> u64 {
 }
 
 priv fn is_fence_line(line: str) -> bool {
-    let t = trim_spaces(line)
-    let raw: [u8] = t
-    raw.len() >= 3u64 && raw[0u64] == 96u8 && raw[1u64] == 96u8 && raw[2u64] == 96u8
+    let raw: [u8] = line
+    let b = trim_bounds(raw)
+    let s = b.0
+    let len = b.1 - s
+    len >= 3u64 && raw[s] == 96u8 && raw[s + 1u64] == 96u8 && raw[s + 2u64] == 96u8
 }
 
 priv fn fence_language(line: str) -> str {
-    let t = trim_spaces(line)
-    if t.len() <= 3u64 {
+    let raw: [u8] = line
+    let b = trim_bounds(raw)
+    let s = b.0
+    let e = b.1
+    if e - s <= 3u64 {
         return ""
     }
-    trim_spaces(t[3u64..t.len()].clone())
+    let inner = trim_bounds(raw[(s + 3u64)..e])
+    let ls = s + 3u64 + inner.0
+    let le = s + 3u64 + inner.1
+    line[ls..le].clone()
 }
 
 priv fn is_hr_line(line: str) -> bool {
-    let t = trim_spaces(line)
-    let raw: [u8] = t
-    if raw.len() < 3u64 {
+    let raw: [u8] = line
+    let b = trim_bounds(raw)
+    let s = b.0
+    let e = b.1
+    if e - s < 3u64 {
         return false
     }
-    let ch = raw[0u64]
+    let ch = raw[s]
     if ch != 45u8 && ch != 42u8 && ch != 95u8 {
         return false
     }
     let count: u64 = 0u64
-    let i: u64 = 0u64
-    while i < raw.len() {
-        let b = raw[i]
-        if b == ch {
+    let i = s
+    while i < e {
+        let cur = raw[i]
+        if cur == ch {
             count = count + 1u64
-        } else if b != 32u8 {
+        } else if cur != 32u8 {
             return false
         }
         i = i + 1u64
@@ -169,6 +180,28 @@ priv fn slugify_heading(text: str) -> str {
     bloodui.core.sanitize_id(trimmed)
 }
 
+priv struct InlineScanState {
+    no_tick: bool,
+    no_rbracket: bool,
+    no_rparen: bool,
+    no_dstar: bool,
+    no_star: bool,
+    next_rbracket: u64,
+    next_rparen: u64,
+}
+
+priv fn new_inline_scan_state() -> InlineScanState {
+    InlineScanState {
+        no_tick: false,
+        no_rbracket: false,
+        no_rparen: false,
+        no_dstar: false,
+        no_star: false,
+        next_rbracket: 0u64,
+        next_rparen: 0u64,
+    }
+}
+
 priv fn find_byte_from(raw: [u8], from: u64, target: u8) -> Option<u64> {
     let i = from
     while i < raw.len() {
@@ -191,6 +224,18 @@ priv fn find_double_star(raw: [u8], from: u64) -> Option<u64> {
     .None
 }
 
+@inline(always)
+priv fn is_inline_special(b: u8) -> bool {
+    b == 96u8
+        || b == 91u8
+        || b == 42u8
+        || b == 38u8
+        || b == 60u8
+        || b == 62u8
+        || b == 34u8
+        || b == 39u8
+}
+
 priv fn push_escaped_single_byte(mut out: std.bytes.Bytes, b: u8) {
     match b {
         38u8 => out.push_str("&amp;")
@@ -202,33 +247,86 @@ priv fn push_escaped_single_byte(mut out: std.bytes.Bytes, b: u8) {
     }
 }
 
-priv fn try_inline_code(text: str, raw: [u8], pos: u64, mut out: std.bytes.Bytes) -> Option<u64> {
-    if raw[pos] != 96u8 {
+priv fn try_inline_code(
+    text: str,
+    raw: [u8],
+    pos: u64,
+    mut st: InlineScanState,
+    mut out: std.bytes.Bytes,
+) -> Option<u64> {
+    if raw[pos] != 96u8 || st.no_tick {
         return .None
     }
     match find_byte_from(raw, pos + 1u64, 96u8) {
-        .None => .None
+        .None => {
+            st.no_tick = true
+            .None
+        }
         .Some(end) => {
             out.push_str("<code>")
-            out.push_str(bloodui.core.escape_html(text[(pos + 1u64)..end].clone()))
+            bloodui.core.push_escaped_html(mut out, text[(pos + 1u64)..end])
             out.push_str("</code>")
             .Some(end + 1u64)
         }
     }
 }
 
-priv fn try_inline_link(text: str, raw: [u8], pos: u64, mut out: std.bytes.Bytes) -> Option<u64> {
-    if raw[pos] != 91u8 {
+priv fn find_link_rbracket(raw: [u8], from: u64, mut st: InlineScanState) -> Option<u64> {
+    if st.no_rbracket {
         return .None
     }
-    let close_bracket = match find_byte_from(raw, pos + 1u64, 93u8) {
+    if st.next_rbracket >= from {
+        return .Some(st.next_rbracket)
+    }
+    match find_byte_from(raw, from, 93u8) {
+        .None => {
+            st.no_rbracket = true
+            .None
+        }
+        .Some(idx) => {
+            st.next_rbracket = idx
+            .Some(idx)
+        }
+    }
+}
+
+priv fn find_link_rparen(raw: [u8], from: u64, mut st: InlineScanState) -> Option<u64> {
+    if st.no_rparen {
+        return .None
+    }
+    if st.next_rparen >= from {
+        return .Some(st.next_rparen)
+    }
+    match find_byte_from(raw, from, 41u8) {
+        .None => {
+            st.no_rparen = true
+            .None
+        }
+        .Some(idx) => {
+            st.next_rparen = idx
+            .Some(idx)
+        }
+    }
+}
+
+priv fn try_inline_link(
+    text: str,
+    raw: [u8],
+    pos: u64,
+    mut st: InlineScanState,
+    mut out: std.bytes.Bytes,
+) -> Option<u64> {
+    if raw[pos] != 91u8 || st.no_rbracket || st.no_rparen {
+        return .None
+    }
+    let close_bracket = match find_link_rbracket(raw, pos + 1u64, mut st) {
         .Some(idx) => idx
         .None => return .None
     }
     if close_bracket + 1u64 >= raw.len() || raw[close_bracket + 1u64] != 40u8 {
         return .None
     }
-    let close_paren = match find_byte_from(raw, close_bracket + 2u64, 41u8) {
+    let close_paren = match find_link_rparen(raw, close_bracket + 2u64, mut st) {
         .Some(idx) => idx
         .None => return .None
     }
@@ -236,89 +334,129 @@ priv fn try_inline_link(text: str, raw: [u8], pos: u64, mut out: std.bytes.Bytes
     let raw_url = text[(close_bracket + 2u64)..close_paren].clone()
     let safe_url = bloodui.core.sanitize_url(raw_url)
     out.push_str("<a href=\"")
-    out.push_str(bloodui.core.escape_attr(safe_url))
+    bloodui.core.push_escaped_attr(mut out, safe_url)
     out.push_str("\">")
-    out.push_str(bloodui.core.escape_html(label))
+    bloodui.core.push_escaped_html(mut out, label)
     out.push_str("</a>")
     .Some(close_paren + 1u64)
 }
 
-priv fn try_inline_strong(text: str, raw: [u8], pos: u64, mut out: std.bytes.Bytes) -> Option<u64> {
-    if pos + 2u64 >= raw.len() || raw[pos] != 42u8 || raw[pos + 1u64] != 42u8 {
+priv fn try_inline_strong(
+    text: str,
+    raw: [u8],
+    pos: u64,
+    mut st: InlineScanState,
+    mut out: std.bytes.Bytes,
+) -> Option<u64> {
+    if st.no_dstar || pos + 2u64 >= raw.len() || raw[pos] != 42u8 || raw[pos + 1u64] != 42u8 {
         return .None
     }
     match find_double_star(raw, pos + 2u64) {
-        .None => .None
+        .None => {
+            st.no_dstar = true
+            .None
+        }
         .Some(end) => {
             if end == pos + 2u64 {
                 return .None
             }
             out.push_str("<strong>")
-            out.push_str(bloodui.core.escape_html(text[(pos + 2u64)..end].clone()))
+            bloodui.core.push_escaped_html(mut out, text[(pos + 2u64)..end])
             out.push_str("</strong>")
             .Some(end + 2u64)
         }
     }
 }
 
-priv fn try_inline_em(text: str, raw: [u8], pos: u64, mut out: std.bytes.Bytes) -> Option<u64> {
-    if raw[pos] != 42u8 {
+priv fn try_inline_em(
+    text: str,
+    raw: [u8],
+    pos: u64,
+    mut st: InlineScanState,
+    mut out: std.bytes.Bytes,
+) -> Option<u64> {
+    if st.no_star || raw[pos] != 42u8 {
         return .None
     }
     match find_byte_from(raw, pos + 1u64, 42u8) {
-        .None => .None
+        .None => {
+            st.no_star = true
+            .None
+        }
         .Some(end) => {
             if end == pos + 1u64 {
                 return .None
             }
             out.push_str("<em>")
-            out.push_str(bloodui.core.escape_html(text[(pos + 1u64)..end].clone()))
+            bloodui.core.push_escaped_html(mut out, text[(pos + 1u64)..end])
             out.push_str("</em>")
             .Some(end + 1u64)
         }
     }
 }
 
-priv fn step_inline(text: str, raw: [u8], pos: u64, mut out: std.bytes.Bytes) -> u64 {
-    match try_inline_code(text, raw, pos, mut out) {
-        .Some(next) => return next
-        .None => {}
+priv fn step_inline(
+    text: str,
+    raw: [u8],
+    pos: u64,
+    mut st: InlineScanState,
+    mut out: std.bytes.Bytes,
+) -> u64 {
+    let b = raw[pos]
+    if b == 96u8 {
+        match try_inline_code(text, raw, pos, mut st, mut out) {
+            .Some(next) => return next
+            .None => {}
+        }
+    } else if b == 91u8 {
+        match try_inline_link(text, raw, pos, mut st, mut out) {
+            .Some(next) => return next
+            .None => {}
+        }
+    } else if b == 42u8 {
+        match try_inline_strong(text, raw, pos, mut st, mut out) {
+            .Some(next) => return next
+            .None => {}
+        }
+        match try_inline_em(text, raw, pos, mut st, mut out) {
+            .Some(next) => return next
+            .None => {}
+        }
     }
-    match try_inline_link(text, raw, pos, mut out) {
-        .Some(next) => return next
-        .None => {}
-    }
-    match try_inline_strong(text, raw, pos, mut out) {
-        .Some(next) => return next
-        .None => {}
-    }
-    match try_inline_em(text, raw, pos, mut out) {
-        .Some(next) => return next
-        .None => {}
-    }
-    push_escaped_single_byte(mut out, raw[pos])
+    push_escaped_single_byte(mut out, b)
     pos + 1u64
 }
 
-priv fn render_inline(text: str) -> str {
+priv fn push_inline_into(mut out: std.bytes.Bytes, text: str) {
     let raw: [u8] = text
-    let out = std.bytes.Bytes.with_capacity(raw.len() + 32u64)
+    let n = raw.len()
+    let st = new_inline_scan_state()
     let pos: u64 = 0u64
-    while pos < raw.len() {
-        pos = step_inline(text, raw, pos, mut out)
+    while pos < n {
+        let run_start = pos
+        while pos < n && !is_inline_special(raw[pos]) {
+            pos = pos + 1u64
+        }
+        if pos > run_start {
+            out.push_bytes(raw[run_start..pos])
+        }
+        if pos < n {
+            pos = step_inline(text, raw, pos, mut st, mut out)
+        }
     }
-    bytes_to_str(move out)
 }
 
 priv fn push_heading(mut out: std.bytes.Bytes, line: str, level: u64) {
-    let body = trim_spaces(line[(level + 1u64)..line.len()].clone())
+    let raw: [u8] = line
+    let b = trim_bounds(raw[(level + 1u64)..raw.len()])
+    let body = line[(level + 1u64 + b.0)..(level + 1u64 + b.1)].clone()
     let anchor = slugify_heading(body)
     out.push_str("<h")
     out.push_u64(level)
     out.push_str(" id=\"")
     out.push_str(anchor)
     out.push_str("\">")
-    out.push_str(render_inline(body))
+    push_inline_into(mut out, body)
     out.push_str("</h")
     out.push_u64(level)
     out.push_str(">\n")
@@ -337,7 +475,7 @@ priv fn consume_fenced_code(lines: [str], start: u64, mut out: std.bytes.Bytes) 
         first = false
         i = i + 1u64
     }
-    out.push_str(render_code_block(lang, bytes_to_str(move code)))
+    push_code_block_into(mut out, lang, bytes_to_str(move code))
     out.push_str("\n")
     if i < lines.len() { i + 1u64 } else { i }
 }
@@ -348,7 +486,7 @@ priv fn consume_ul(lines: [str], start: u64, mut out: std.bytes.Bytes) -> u64 {
     while i < lines.len() && is_ul_line(lines[i]) {
         let item = lines[i][2u64..lines[i].len()].clone()
         out.push_str("<li>")
-        out.push_str(render_inline(item))
+        push_inline_into(mut out, item)
         out.push_str("</li>\n")
         i = i + 1u64
     }
@@ -366,7 +504,7 @@ priv fn consume_ol(lines: [str], start: u64, mut out: std.bytes.Bytes) -> u64 {
         }
         let item = lines[i][plen..lines[i].len()].clone()
         out.push_str("<li>")
-        out.push_str(render_inline(item))
+        push_inline_into(mut out, item)
         out.push_str("</li>\n")
         i = i + 1u64
     }
@@ -389,7 +527,7 @@ priv fn consume_blockquote(lines: [str], start: u64, mut out: std.bytes.Bytes) -
         i = i + 1u64
     }
     out.push_str("<blockquote><p>")
-    out.push_str(render_inline(bytes_to_str(move buf)))
+    push_inline_into(mut out, bytes_to_str(move buf))
     out.push_str("</p></blockquote>\n")
     i
 }
@@ -402,12 +540,16 @@ priv fn consume_paragraph(lines: [str], start: u64, mut out: std.bytes.Bytes) ->
         if !first {
             buf.push_str(" ")
         }
-        buf.push_str(trim_spaces(lines[i]))
+        let raw: [u8] = lines[i]
+        let b = trim_bounds(raw)
+        if b.1 > b.0 {
+            buf.push_bytes(raw[b.0..b.1])
+        }
         first = false
         i = i + 1u64
     }
     out.push_str("<p>")
-    out.push_str(render_inline(bytes_to_str(move buf)))
+    push_inline_into(mut out, bytes_to_str(move buf))
     out.push_str("</p>\n")
     i
 }

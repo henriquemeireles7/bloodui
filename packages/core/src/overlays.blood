@@ -27,13 +27,13 @@ pub fn render_dialog(props: DialogProps) -> str {
     out.push_str("\"><h2 id=\"")
     out.push_str(sid)
     out.push_str("-title\" class=\"bui-dialog-title\">")
-    out.push_str(escape_html(props.title))
+    push_escaped_html(mut out, props.title)
     out.push_str("</h2><div class=\"bui-dialog-body\">")
     out.push_str(props.body_html)
     out.push_str("</div><button type=\"button\" class=\"bui-btn bui-dialog-close\" data-bui-close aria-label=\"")
-    out.push_str(escape_attr(close_lbl))
+    push_escaped_attr(mut out, close_lbl)
     out.push_str("\">")
-    out.push_str(escape_html(close_lbl))
+    push_escaped_html(mut out, close_lbl)
     out.push_str("</button></div></div>")
     bytes_to_str(move out)
 }
@@ -120,15 +120,14 @@ priv fn is_selected_idx(selected: Option<u64>, idx: u64) -> bool {
 }
 
 priv fn push_tab_button(mut out: std.bytes.Bytes, sid: str, tab: TabItem, is_sel: bool) {
-    let tid = sanitize_id(tab.id)
     out.push_str("<button type=\"button\" role=\"tab\" id=\"")
     out.push_str(sid)
     out.push_str("-tab-")
-    out.push_str(tid)
+    push_sanitized_id(mut out, tab.id)
     out.push_str("\" class=\"bui-tab\" aria-controls=\"")
     out.push_str(sid)
     out.push_str("-panel-")
-    out.push_str(tid)
+    push_sanitized_id(mut out, tab.id)
     out.push_str("\" aria-selected=\"")
     out.push_str(if is_sel { "true" } else { "false" })
     out.push_str("\" tabindex=\"")
@@ -138,20 +137,19 @@ priv fn push_tab_button(mut out: std.bytes.Bytes, sid: str, tab: TabItem, is_sel
         out.push_str(" aria-disabled=\"true\"")
     }
     out.push_str(">")
-    out.push_str(escape_html(tab.label))
+    push_escaped_html(mut out, tab.label)
     out.push_str("</button>")
 }
 
 priv fn push_tab_panel(mut out: std.bytes.Bytes, sid: str, tab: TabItem, is_sel: bool) {
-    let tid = sanitize_id(tab.id)
     out.push_str("<div role=\"tabpanel\" id=\"")
     out.push_str(sid)
     out.push_str("-panel-")
-    out.push_str(tid)
+    push_sanitized_id(mut out, tab.id)
     out.push_str("\" aria-labelledby=\"")
     out.push_str(sid)
     out.push_str("-tab-")
-    out.push_str(tid)
+    push_sanitized_id(mut out, tab.id)
     out.push_str("\" class=\"bui-tabpanel\"")
     if !is_sel {
         out.push_str(" hidden")
@@ -170,7 +168,7 @@ pub fn render_tabs(props: TabsProps) -> str {
     out.push_str("<div class=\"bui-tabs\" id=\"")
     out.push_str(sid)
     out.push_str("\" data-bui-tabs><div class=\"bui-tablist\" role=\"tablist\" aria-label=\"")
-    out.push_str(escape_attr(props.label))
+    push_escaped_attr(mut out, props.label)
     out.push_str("\">")
     let i: u64 = 0u64
     while i < view.len() {
@@ -209,7 +207,7 @@ priv fn push_accordion_item(mut out: std.bytes.Bytes, sid: str, item: AccordionI
     out.push_str("-panel-")
     out.push_str(iid)
     out.push_str("\">")
-    out.push_str(escape_html(item.title))
+    push_escaped_html(mut out, item.title)
     out.push_str("</button></h3><div id=\"")
     out.push_str(sid)
     out.push_str("-panel-")
@@ -270,7 +268,7 @@ priv fn push_menu_item(mut out: std.bytes.Bytes, item: MenuItem) {
     out.push_str("<button type=\"button\" role=\"menuitem\" class=\"bui-menu-item\"")
     if !item.id.is_empty() {
         out.push_str(" data-item-id=\"")
-        out.push_str(sanitize_id(item.id))
+        push_sanitized_id(mut out, item.id)
         out.push_str("\"")
     }
     if item.danger {
@@ -280,7 +278,7 @@ priv fn push_menu_item(mut out: std.bytes.Bytes, item: MenuItem) {
         out.push_str(" aria-disabled=\"true\"")
     }
     out.push_str(">")
-    out.push_str(escape_html(item.label))
+    push_escaped_html(mut out, item.label)
     out.push_str("</button>")
 }
 
@@ -295,7 +293,7 @@ pub fn render_menu(props: MenuProps) -> str {
     out.push_str("\" aria-controls=\"")
     out.push_str(sid)
     out.push_str("-list\">")
-    out.push_str(escape_html(props.trigger_label))
+    push_escaped_html(mut out, props.trigger_label)
     out.push_str("</button><div id=\"")
     out.push_str(sid)
     out.push_str("-list\" class=\"bui-menu-list\" role=\"menu\" aria-labelledby=\"")
@@ -359,11 +357,11 @@ priv fn push_toast_item(mut out: std.bytes.Bytes, toast: ToastItem) {
     out.push_str("\" data-toast-id=\"")
     out.push_str(tid)
     out.push_str("\"><p>")
-    out.push_str(escape_html(toast.message))
+    push_escaped_html(mut out, toast.message)
     out.push_str("</p><button type=\"button\" class=\"bui-toast-dismiss\" data-bui-dismiss=\"")
     out.push_str(tid)
     out.push_str("\" aria-label=\"Dismiss: ")
-    out.push_str(escape_attr(toast.message))
+    push_escaped_attr(mut out, toast.message)
     out.push_str("\">Dismiss</button></div>")
 }
 

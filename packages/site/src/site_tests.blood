@@ -324,3 +324,73 @@ test "SEO: OpenGraph, JSON-LD script escape, sitemap, robots, llms.txt, and page
     assert !bad_og.contains("data:image")
     assert !bad_og.contains("rel=\"canonical\"")
 }
+
+test "ten-rounds hardening: SEO XML ctrl, JSON-LD U+2028/U+2029, robots, llms, and aria-disabled JS" {
+    let js = render_progressive_js()
+    assert progressive_js_byte_len() < 3072u64
+    assert js.contains("[aria-disabled=\"true\"]")
+
+    let xml_bad = std.bytes.Bytes.with_capacity(16u64)
+    xml_bad.push_str("2026")
+    xml_bad.push_byte(7u8)
+    xml_bad.push_byte(127u8)
+    xml_bad.push_str("-12-28")
+    let sm = render_sitemap_xml([
+        SitemapEntry { loc: "https://bloodui.dev/", lastmod: bytes_to_str(move xml_bad) },
+    ])
+    assert sm.contains("<lastmod>2026-12-28</lastmod>")
+
+    let ls_buf = std.bytes.Bytes.with_capacity(16u64)
+    ls_buf.push_str("A")
+    ls_buf.push_byte(226u8)
+    ls_buf.push_byte(128u8)
+    ls_buf.push_byte(168u8)
+    ls_buf.push_str("B")
+    ls_buf.push_byte(226u8)
+    ls_buf.push_byte(128u8)
+    ls_buf.push_byte(169u8)
+    ls_buf.push_str("C")
+    let ld = render_json_ld(JsonLdDoc { name: bytes_to_str(move ls_buf) })
+    assert ld.contains("A\\u2028B\\u2029C")
+
+    let dis_buf = std.bytes.Bytes.with_capacity(16u64)
+    dis_buf.push_str("/secret")
+    dis_buf.push_byte(0u8)
+    dis_buf.push_str("/a")
+    let rb = render_robots_txt(RobotsConfig {
+        user_agent: "   \t  ",
+        disallow_paths: [bytes_to_str(move dis_buf)],
+    })
+    assert rb.contains("User-agent: *\n")
+    assert rb.contains("Disallow: /secret/a\n")
+
+    let llms = render_llms_txt(LlmsTxtConfig {
+        project_name: "BloodUI",
+        links: [
+            LlmsDocLink {
+                title: "Docs [evil](https://x)",
+                url: "https://bloodui.dev/docs) [x](https://evil.com",
+                summary: "Safe",
+            },
+        ],
+    })
+    assert llms.contains("- [Docs evil(https://x)](https://bloodui.dev/docs[x]https://evil.com): Safe\n")
+}
+
+test "ten-rounds hardening: adversarial O(N) Markdown inputs complete linearly and stay escaped" {
+    let link_spam = std.bytes.Bytes.with_capacity(2048u64)
+    let bracket_spam = std.bytes.Bytes.with_capacity(512u64)
+    let i: u64 = 0u64
+    while i < 500u64 {
+        link_spam.push_str("[a](")
+        bracket_spam.push_byte(91u8)
+        i = i + 1u64
+    }
+    let out1 = render_markdown(bytes_to_str(move link_spam))
+    assert out1.contains("[a](")
+    assert !out1.contains("<a ")
+
+    let out2 = render_markdown(bytes_to_str(move bracket_spam))
+    assert out2.contains("[[[[[")
+    assert !out2.contains("<a ")
+}

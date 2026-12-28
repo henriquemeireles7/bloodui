@@ -1,7 +1,7 @@
 namespace {{NAMESPACE}}
 
 priv fn av_is_ascii_ws(b: u8) -> bool {
-    b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8
+    b <= 32u8 || b == 127u8
 }
 
 priv fn av_utf8_char_len(b: u8) -> u64 {
@@ -23,6 +23,10 @@ priv fn av_push_initial(mut out: std.bytes.Bytes, raw: [u8], pos: u64) {
     if b < 128u8 {
         let up = if b >= 97u8 && b <= 122u8 { b - 32u8 } else { b }
         out.push_byte(up)
+        return
+    }
+    if b < 192u8 {
+        out.push_byte(63u8)
         return
     }
     let clen = av_utf8_char_len(b)
@@ -87,7 +91,8 @@ pub fn render_avatar(name: str, img_url: str, decorative: bool) -> str {
     out.push_str(initials)
     if !img_url.is_empty() {
         let safe_url = sanitize_url(img_url)
-        if safe_url != "#" {
+        let sraw: [u8] = safe_url
+        if sraw.len() > 0u64 && sraw[0u64] != 35u8 {
             out.push_str("<img class=\"bui-avatar-img\" src=\"")
             out.push_str(escape_attr(safe_url))
             out.push_str("\" alt=\"\"/>")

@@ -196,7 +196,7 @@ priv fn build_controls_showcase() -> str {
         description: "Start from Paper, Obsidian, or Forest and verify contrast in one call.",
         action_html: bloodui.core.render_button(bloodui.core.ButtonProps { id: "empty-cta", label: "Create preset", variant: .Primary }),
     })
-    let c1 = bloodui.core.render_card(.Section, .Neutral, "Buttons, Badges & Avatars", "<div class=\"bui-stack\"><div>${buttons}</div><div>${badges}</div><div>${avatars}</div></div>")
+    let c1 = bloodui.core.render_card(.Section, .Neutral, "Buttons, Badges & Avatars", "<div class=\"bui-stack\"><div class=\"bui-cluster\">${buttons}</div><div class=\"bui-cluster\">${badges}</div><div class=\"bui-cluster\">${avatars}</div></div>")
     let c2 = bloodui.core.render_card(.Section, .Neutral, "Alerts & Empty State", "<div class=\"bui-stack\">${alerts}\n${empty}</div>")
     "${c1}\n${c2}"
 }

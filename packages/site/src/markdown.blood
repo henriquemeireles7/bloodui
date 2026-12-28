@@ -1,0 +1,454 @@
+namespace bloodui.site
+
+priv fn split_lines(md: str) -> Vec<str> {
+    let raw: [u8] = md
+    let n = raw.len()
+    let lines: Vec<str> = []
+    let start: u64 = 0u64
+    let i: u64 = 0u64
+    while i < n {
+        if raw[i] == 10u8 {
+            let end = if i > start && raw[i - 1u64] == 13u8 { i - 1u64 } else { i }
+            lines.push(md[start..end].clone())
+            start = i + 1u64
+        }
+        i = i + 1u64
+    }
+    if start < n {
+        let end = if raw[n - 1u64] == 13u8 { n - 1u64 } else { n }
+        lines.push(md[start..end].clone())
+    }
+    lines
+}
+
+priv fn trim_spaces(line: str) -> str {
+    let raw: [u8] = line
+    let n = raw.len()
+    let s: u64 = 0u64
+    while s < n && (raw[s] == 32u8 || raw[s] == 9u8) {
+        s = s + 1u64
+    }
+    let e = n
+    while e > s && (raw[e - 1u64] == 32u8 || raw[e - 1u64] == 9u8) {
+        e = e - 1u64
+    }
+    line[s..e].clone()
+}
+
+priv fn is_blank_line(line: str) -> bool {
+    trim_spaces(line).is_empty()
+}
+
+priv fn heading_level(line: str) -> u64 {
+    let raw: [u8] = line
+    let n = raw.len()
+    let hashes: u64 = 0u64
+    while hashes < n && hashes < 4u64 && raw[hashes] == 35u8 {
+        hashes = hashes + 1u64
+    }
+    if hashes > 0u64 && hashes < n && raw[hashes] == 32u8 {
+        hashes
+    } else {
+        0u64
+    }
+}
+
+priv fn is_fence_line(line: str) -> bool {
+    let t = trim_spaces(line)
+    let raw: [u8] = t
+    raw.len() >= 3u64 && raw[0u64] == 96u8 && raw[1u64] == 96u8 && raw[2u64] == 96u8
+}
+
+priv fn fence_language(line: str) -> str {
+    let t = trim_spaces(line)
+    if t.len() <= 3u64 {
+        return ""
+    }
+    trim_spaces(t[3u64..t.len()].clone())
+}
+
+priv fn is_hr_line(line: str) -> bool {
+    let t = trim_spaces(line)
+    let raw: [u8] = t
+    if raw.len() < 3u64 {
+        return false
+    }
+    let ch = raw[0u64]
+    if ch != 45u8 && ch != 42u8 && ch != 95u8 {
+        return false
+    }
+    let count: u64 = 0u64
+    let i: u64 = 0u64
+    while i < raw.len() {
+        let b = raw[i]
+        if b == ch {
+            count = count + 1u64
+        } else if b != 32u8 {
+            return false
+        }
+        i = i + 1u64
+    }
+    count >= 3u64
+}
+
+priv fn is_ul_line(line: str) -> bool {
+    let raw: [u8] = line
+    raw.len() >= 2u64 && (raw[0u64] == 45u8 || raw[0u64] == 42u8) && raw[1u64] == 32u8
+}
+
+priv fn ol_prefix_len(line: str) -> u64 {
+    let raw: [u8] = line
+    let n = raw.len()
+    let i: u64 = 0u64
+    while i < n && raw[i] >= 48u8 && raw[i] <= 57u8 {
+        i = i + 1u64
+    }
+    if i > 0u64 && i + 1u64 < n && raw[i] == 46u8 && raw[i + 1u64] == 32u8 {
+        i + 2u64
+    } else {
+        0u64
+    }
+}
+
+priv fn is_bq_line(line: str) -> bool {
+    let raw: [u8] = line
+    if raw.len() == 0u64 || raw[0u64] != 62u8 {
+        return false
+    }
+    raw.len() == 1u64 || raw[1u64] == 32u8
+}
+
+priv fn is_block_boundary(line: str) -> bool {
+    is_blank_line(line)
+        || heading_level(line) > 0u64
+        || is_fence_line(line)
+        || is_hr_line(line)
+        || is_ul_line(line)
+        || ol_prefix_len(line) > 0u64
+        || is_bq_line(line)
+}
+
+priv fn slug_byte(b: u8) -> u8 {
+    if b >= 65u8 && b <= 90u8 {
+        return b + 32u8
+    }
+    let alnum = (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8)
+    if alnum {
+        return b
+    }
+    if b == 32u8 || b == 45u8 || b == 95u8 {
+        return 45u8
+    }
+    0u8
+}
+
+priv fn slugify_heading(text: str) -> str {
+    let raw: [u8] = text
+    let out = std.bytes.Bytes.with_capacity(raw.len())
+    let prev_dash = true
+    let i: u64 = 0u64
+    while i < raw.len() {
+        let mapped = slug_byte(raw[i])
+        if mapped == 45u8 {
+            if !prev_dash {
+                out.push_byte(45u8)
+                prev_dash = true
+            }
+        } else if mapped != 0u8 {
+            out.push_byte(mapped)
+            prev_dash = false
+        }
+        i = i + 1u64
+    }
+    let s = bytes_to_str(move out)
+    let trimmed = if s.len() > 0u64 && s[s.len() - 1u64..s.len()] == "-" {
+        s[0u64..(s.len() - 1u64)].clone()
+    } else {
+        s
+    }
+    bloodui.core.sanitize_id(trimmed)
+}
+
+priv fn find_byte_from(raw: [u8], from: u64, target: u8) -> Option<u64> {
+    let i = from
+    while i < raw.len() {
+        if raw[i] == target {
+            return .Some(i)
+        }
+        i = i + 1u64
+    }
+    .None
+}
+
+priv fn find_double_star(raw: [u8], from: u64) -> Option<u64> {
+    let i = from
+    while i + 1u64 < raw.len() {
+        if raw[i] == 42u8 && raw[i + 1u64] == 42u8 {
+            return .Some(i)
+        }
+        i = i + 1u64
+    }
+    .None
+}
+
+priv fn push_escaped_single_byte(mut out: std.bytes.Bytes, b: u8) {
+    match b {
+        38u8 => out.push_str("&amp;")
+        60u8 => out.push_str("&lt;")
+        62u8 => out.push_str("&gt;")
+        34u8 => out.push_str("&quot;")
+        39u8 => out.push_str("&#39;")
+        _ => out.push_byte(b)
+    }
+}
+
+priv fn try_inline_code(text: str, raw: [u8], pos: u64, mut out: std.bytes.Bytes) -> Option<u64> {
+    if raw[pos] != 96u8 {
+        return .None
+    }
+    match find_byte_from(raw, pos + 1u64, 96u8) {
+        .None => .None
+        .Some(end) => {
+            out.push_str("<code>")
+            out.push_str(bloodui.core.escape_html(text[(pos + 1u64)..end].clone()))
+            out.push_str("</code>")
+            .Some(end + 1u64)
+        }
+    }
+}
+
+priv fn try_inline_link(text: str, raw: [u8], pos: u64, mut out: std.bytes.Bytes) -> Option<u64> {
+    if raw[pos] != 91u8 {
+        return .None
+    }
+    let close_bracket = match find_byte_from(raw, pos + 1u64, 93u8) {
+        .Some(idx) => idx
+        .None => return .None
+    }
+    if close_bracket + 1u64 >= raw.len() || raw[close_bracket + 1u64] != 40u8 {
+        return .None
+    }
+    let close_paren = match find_byte_from(raw, close_bracket + 2u64, 41u8) {
+        .Some(idx) => idx
+        .None => return .None
+    }
+    let label = text[(pos + 1u64)..close_bracket].clone()
+    let raw_url = text[(close_bracket + 2u64)..close_paren].clone()
+    let safe_url = bloodui.core.sanitize_url(raw_url)
+    out.push_str("<a href=\"")
+    out.push_str(bloodui.core.escape_attr(safe_url))
+    out.push_str("\">")
+    out.push_str(bloodui.core.escape_html(label))
+    out.push_str("</a>")
+    .Some(close_paren + 1u64)
+}
+
+priv fn try_inline_strong(text: str, raw: [u8], pos: u64, mut out: std.bytes.Bytes) -> Option<u64> {
+    if pos + 2u64 >= raw.len() || raw[pos] != 42u8 || raw[pos + 1u64] != 42u8 {
+        return .None
+    }
+    match find_double_star(raw, pos + 2u64) {
+        .None => .None
+        .Some(end) => {
+            if end == pos + 2u64 {
+                return .None
+            }
+            out.push_str("<strong>")
+            out.push_str(bloodui.core.escape_html(text[(pos + 2u64)..end].clone()))
+            out.push_str("</strong>")
+            .Some(end + 2u64)
+        }
+    }
+}
+
+priv fn try_inline_em(text: str, raw: [u8], pos: u64, mut out: std.bytes.Bytes) -> Option<u64> {
+    if raw[pos] != 42u8 {
+        return .None
+    }
+    match find_byte_from(raw, pos + 1u64, 42u8) {
+        .None => .None
+        .Some(end) => {
+            if end == pos + 1u64 {
+                return .None
+            }
+            out.push_str("<em>")
+            out.push_str(bloodui.core.escape_html(text[(pos + 1u64)..end].clone()))
+            out.push_str("</em>")
+            .Some(end + 1u64)
+        }
+    }
+}
+
+priv fn step_inline(text: str, raw: [u8], pos: u64, mut out: std.bytes.Bytes) -> u64 {
+    match try_inline_code(text, raw, pos, mut out) {
+        .Some(next) => return next
+        .None => {}
+    }
+    match try_inline_link(text, raw, pos, mut out) {
+        .Some(next) => return next
+        .None => {}
+    }
+    match try_inline_strong(text, raw, pos, mut out) {
+        .Some(next) => return next
+        .None => {}
+    }
+    match try_inline_em(text, raw, pos, mut out) {
+        .Some(next) => return next
+        .None => {}
+    }
+    push_escaped_single_byte(mut out, raw[pos])
+    pos + 1u64
+}
+
+priv fn render_inline(text: str) -> str {
+    let raw: [u8] = text
+    let out = std.bytes.Bytes.with_capacity(raw.len() + 32u64)
+    let pos: u64 = 0u64
+    while pos < raw.len() {
+        pos = step_inline(text, raw, pos, mut out)
+    }
+    bytes_to_str(move out)
+}
+
+priv fn push_heading(mut out: std.bytes.Bytes, line: str, level: u64) {
+    let body = trim_spaces(line[(level + 1u64)..line.len()].clone())
+    let anchor = slugify_heading(body)
+    out.push_str("<h")
+    out.push_u64(level)
+    out.push_str(" id=\"")
+    out.push_str(anchor)
+    out.push_str("\">")
+    out.push_str(render_inline(body))
+    out.push_str("</h")
+    out.push_u64(level)
+    out.push_str(">\n")
+}
+
+priv fn consume_fenced_code(lines: [str], start: u64, mut out: std.bytes.Bytes) -> u64 {
+    let lang = fence_language(lines[start])
+    let code = std.bytes.Bytes.with_capacity(128u64)
+    let i = start + 1u64
+    let first = true
+    while i < lines.len() && !is_fence_line(lines[i]) {
+        if !first {
+            code.push_str("\n")
+        }
+        code.push_str(lines[i])
+        first = false
+        i = i + 1u64
+    }
+    out.push_str(render_code_block(lang, bytes_to_str(move code)))
+    out.push_str("\n")
+    if i < lines.len() { i + 1u64 } else { i }
+}
+
+priv fn consume_ul(lines: [str], start: u64, mut out: std.bytes.Bytes) -> u64 {
+    out.push_str("<ul>\n")
+    let i = start
+    while i < lines.len() && is_ul_line(lines[i]) {
+        let item = lines[i][2u64..lines[i].len()].clone()
+        out.push_str("<li>")
+        out.push_str(render_inline(item))
+        out.push_str("</li>\n")
+        i = i + 1u64
+    }
+    out.push_str("</ul>\n")
+    i
+}
+
+priv fn consume_ol(lines: [str], start: u64, mut out: std.bytes.Bytes) -> u64 {
+    out.push_str("<ol>\n")
+    let i = start
+    while i < lines.len() {
+        let plen = ol_prefix_len(lines[i])
+        if plen == 0u64 {
+            break
+        }
+        let item = lines[i][plen..lines[i].len()].clone()
+        out.push_str("<li>")
+        out.push_str(render_inline(item))
+        out.push_str("</li>\n")
+        i = i + 1u64
+    }
+    out.push_str("</ol>\n")
+    i
+}
+
+priv fn consume_blockquote(lines: [str], start: u64, mut out: std.bytes.Bytes) -> u64 {
+    let buf = std.bytes.Bytes.with_capacity(128u64)
+    let i = start
+    let first = true
+    while i < lines.len() && is_bq_line(lines[i]) {
+        let ln = lines[i]
+        let part = if ln.len() <= 2u64 { "" } else { ln[2u64..ln.len()].clone() }
+        if !first {
+            buf.push_str(" ")
+        }
+        buf.push_str(part)
+        first = false
+        i = i + 1u64
+    }
+    out.push_str("<blockquote><p>")
+    out.push_str(render_inline(bytes_to_str(move buf)))
+    out.push_str("</p></blockquote>\n")
+    i
+}
+
+priv fn consume_paragraph(lines: [str], start: u64, mut out: std.bytes.Bytes) -> u64 {
+    let buf = std.bytes.Bytes.with_capacity(128u64)
+    let i = start
+    let first = true
+    while i < lines.len() && !is_block_boundary(lines[i]) {
+        if !first {
+            buf.push_str(" ")
+        }
+        buf.push_str(trim_spaces(lines[i]))
+        first = false
+        i = i + 1u64
+    }
+    out.push_str("<p>")
+    out.push_str(render_inline(bytes_to_str(move buf)))
+    out.push_str("</p>\n")
+    i
+}
+
+priv fn step_block(lines: [str], idx: u64, mut out: std.bytes.Bytes) -> u64 {
+    let line = lines[idx]
+    if is_blank_line(line) {
+        return idx + 1u64
+    }
+    if is_fence_line(line) {
+        return consume_fenced_code(lines, idx, mut out)
+    }
+    let h = heading_level(line)
+    if h > 0u64 {
+        push_heading(mut out, line, h)
+        return idx + 1u64
+    }
+    if is_hr_line(line) {
+        out.push_str("<hr/>\n")
+        return idx + 1u64
+    }
+    if is_ul_line(line) {
+        return consume_ul(lines, idx, mut out)
+    }
+    if ol_prefix_len(line) > 0u64 {
+        return consume_ol(lines, idx, mut out)
+    }
+    if is_bq_line(line) {
+        return consume_blockquote(lines, idx, mut out)
+    }
+    consume_paragraph(lines, idx, mut out)
+}
+
+/// Renders Markdown to XSS-safe HTML with zero raw HTML passthrough, anchor headings, copyable code blocks, and sanitized links.
+pub fn render_markdown(md: str) -> str {
+    let lines_vec = split_lines(md)
+    let lines = lines_vec.view_of()
+    let out = std.bytes.Bytes.with_capacity(md.len() + 128u64)
+    let i: u64 = 0u64
+    while i < lines.len() {
+        i = step_block(lines, i, mut out)
+    }
+    bytes_to_str(move out)
+}

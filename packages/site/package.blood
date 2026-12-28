@@ -3,5 +3,8 @@ Package {
     version: "0.1.0"
     caps: []
     test_caps: []
-    deps: []
+    deps: [
+        Dep { name: "bloodui.core", caps: [] }
+        Dep { name: "bloodui.themes", caps: [] }
+    ]
 }

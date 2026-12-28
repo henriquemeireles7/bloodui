@@ -1,0 +1,481 @@
+namespace bloodui.site
+
+/// Configuration properties for `render_navbar`.
+@derive(Eq, Show)
+pub struct NavbarProps {
+    pub id: str = "site-nav"
+    pub brand: str = ""
+    pub brand_href: str = "/"
+    pub links: Vec<NavLink> = []
+    pub cta_label: str = ""
+    pub cta_href: str = ""
+    pub show_theme_toggle: bool = true
+    pub dark_mode: bool = false
+}
+
+priv fn push_text_tag(mut out: std.bytes.Bytes, tag: str, cls: str, text: str) {
+    if text.is_empty() {
+        return
+    }
+    out.push_str("<${tag}")
+    if !cls.is_empty() {
+        out.push_str(" class=\"${cls}\"")
+    }
+    out.push_str(">")
+    out.push_str(bloodui.core.escape_html(text))
+    out.push_str("</${tag}>")
+}
+
+priv fn push_nav_link(mut out: std.bytes.Bytes, link: NavLink) {
+    let safe_href = bloodui.core.escape_attr(bloodui.core.sanitize_url(link.href))
+    let cur = if link.active { " aria-current=\"page\"" } else { "" }
+    out.push_str("<a class=\"bui-nav-link\" href=\"${safe_href}\"${cur}>")
+    out.push_str(bloodui.core.escape_html(link.label))
+    out.push_str("</a>")
+}
+
+/// Renders a sticky accessible navbar with brand link, active page link, mobile nav toggle, theme toggle, and optional CTA.
+pub fn render_navbar(props: NavbarProps) -> str {
+    let sid = bloodui.core.sanitize_id(props.id)
+    let brand_url = bloodui.core.sanitize_url(props.brand_href)
+    let out = std.bytes.Bytes.with_capacity(512u64 + props.links.len() * 96u64)
+    out.push_str("<header class=\"bui-navbar\"><div class=\"bui-navbar-inner\"><a class=\"bui-brand\" href=\"")
+    out.push_str(bloodui.core.escape_attr(brand_url))
+    out.push_str("\">")
+    out.push_str(bloodui.core.escape_html(props.brand))
+    out.push_str("</a><button type=\"button\" class=\"bui-btn bui-btn--ghost bui-nav-toggle\" data-bui-nav-toggle aria-expanded=\"false\" aria-controls=\"")
+    out.push_str(sid)
+    out.push_str("-menu\" aria-label=\"Toggle navigation\">Menu</button><nav id=\"")
+    out.push_str(sid)
+    out.push_str("-menu\" class=\"bui-nav\" aria-label=\"Primary\">")
+    let i: u64 = 0u64
+    while i < props.links.len() {
+        push_nav_link(mut out, props.links[i])
+        i = i + 1u64
+    }
+    out.push_str("</nav><div class=\"bui-nav-actions\">")
+    if props.show_theme_toggle {
+        out.push_str("<button type=\"button\" class=\"bui-btn bui-btn--ghost\" data-bui-theme-toggle aria-pressed=\"")
+        out.push_str(if props.dark_mode { "true" } else { "false" })
+        out.push_str("\" aria-label=\"Toggle color theme\">Theme</button>")
+    }
+    if !props.cta_label.is_empty() && !props.cta_href.is_empty() {
+        let cta_url = bloodui.core.sanitize_url(props.cta_href)
+        out.push_str("<a class=\"bui-btn bui-btn--primary\" href=\"")
+        out.push_str(bloodui.core.escape_attr(cta_url))
+        out.push_str("\">")
+        out.push_str(bloodui.core.escape_html(props.cta_label))
+        out.push_str("</a>")
+    }
+    out.push_str("</div></div></header>")
+    bytes_to_str(move out)
+}
+
+/// Configuration properties for `render_hero`.
+@derive(Eq, Show)
+pub struct HeroProps {
+    pub eyebrow: str = ""
+    pub title: str = ""
+    pub subtitle: str = ""
+    pub primary_cta_label: str = ""
+    pub primary_cta_href: str = ""
+    pub secondary_cta_label: str = ""
+    pub secondary_cta_href: str = ""
+    pub preview_html: str = ""
+}
+
+priv fn push_hero_cta(mut out: std.bytes.Bytes, label: str, href: str, css_class: str) {
+    if label.is_empty() || href.is_empty() {
+        return
+    }
+    out.push_str("<a class=\"")
+    out.push_str(css_class)
+    out.push_str("\" href=\"")
+    out.push_str(bloodui.core.escape_attr(bloodui.core.sanitize_url(href)))
+    out.push_str("\">")
+    out.push_str(bloodui.core.escape_html(label))
+    out.push_str("</a>")
+}
+
+/// Renders a product-led hero section with eyebrow, display `<h1>`, lead copy, visually distinct primary/secondary CTAs, and optional preview slot.
+pub fn render_hero(props: HeroProps) -> str {
+    let out = std.bytes.Bytes.with_capacity(512u64 + props.preview_html.len())
+    out.push_str("<section class=\"bui-section bui-hero\">")
+    if !props.eyebrow.is_empty() {
+        out.push_str("<div class=\"bui-hero-eyebrow\">")
+        out.push_str(bloodui.core.render_badge(props.eyebrow, .Accent))
+        out.push_str("</div>")
+    }
+    out.push_str("<h1 class=\"bui-hero-title\">")
+    out.push_str(bloodui.core.escape_html(props.title))
+    out.push_str("</h1>")
+    push_text_tag(mut out, "p", "bui-hero-lead", props.subtitle)
+    let has_pri = !props.primary_cta_label.is_empty() && !props.primary_cta_href.is_empty()
+    let has_sec = !props.secondary_cta_label.is_empty() && !props.secondary_cta_href.is_empty()
+    if has_pri || has_sec {
+        out.push_str("<div class=\"bui-hero-actions\">")
+        push_hero_cta(mut out, props.primary_cta_label, props.primary_cta_href, "bui-btn bui-btn--primary bui-btn--lg")
+        push_hero_cta(mut out, props.secondary_cta_label, props.secondary_cta_href, "bui-btn bui-btn--lg")
+        out.push_str("</div>")
+    }
+    if !props.preview_html.is_empty() {
+        out.push_str("<div class=\"bui-hero-preview\">")
+        out.push_str(props.preview_html)
+        out.push_str("</div>")
+    }
+    out.push_str("</section>")
+    bytes_to_str(move out)
+}
+
+/// Single KPI or benchmark metric item for `render_benchmark_strip`. Unknown values (`.None`) render `"—"`, never `"0"`.
+@derive(Eq, Show)
+pub struct BenchmarkMetric {
+    pub label: str
+    pub value: Option<str> = .None
+    pub delta: str = ""
+    pub note: str = ""
+}
+
+priv fn benchmark_value_html(val: Option<str>) -> str {
+    match val {
+        .None => bloodui.core.UNKNOWN_DASH
+        .Some(v) => {
+            if v.is_empty() {
+                bloodui.core.UNKNOWN_DASH
+            } else {
+                bloodui.core.escape_html(v)
+            }
+        }
+    }
+}
+
+/// Renders a crisp KPI/benchmark strip with `aria-label="Benchmarks"` and unknown-never-zero display.
+pub fn render_benchmark_strip(metrics: [BenchmarkMetric]) -> str {
+    let out = std.bytes.Bytes.with_capacity(256u64 + metrics.len() * 140u64)
+    out.push_str("<section class=\"bui-section bui-benchmarks\" aria-label=\"Benchmarks\">")
+    let i: u64 = 0u64
+    while i < metrics.len() {
+        let m = metrics[i]
+        out.push_str("<div class=\"bui-benchmark-item\"><span class=\"bui-benchmark-value\">")
+        out.push_str(benchmark_value_html(m.value))
+        out.push_str("</span>")
+        push_text_tag(mut out, "span", "bui-benchmark-label", m.label)
+        push_text_tag(mut out, "span", "bui-benchmark-delta bui-mono", m.delta)
+        push_text_tag(mut out, "span", "bui-benchmark-note bui-muted", m.note)
+        out.push_str("</div>")
+        i = i + 1u64
+    }
+    out.push_str("</section>")
+    bytes_to_str(move out)
+}
+
+/// Single alternating feature row inside `FeatureSplitProps`.
+@derive(Eq, Show)
+pub struct FeatureItem {
+    pub eyebrow: str = ""
+    pub title: str
+    pub description: str = ""
+    pub bullets: Vec<str> = []
+    pub visual_html: str = ""
+}
+
+/// Configuration properties for `render_feature_split`.
+@derive(Eq, Show)
+pub struct FeatureSplitProps {
+    pub heading: str = ""
+    pub subheading: str = ""
+    pub items: Vec<FeatureItem> = []
+}
+
+priv fn push_feature_bullets(mut out: std.bytes.Bytes, bullets: [str]) {
+    if bullets.len() == 0u64 {
+        return
+    }
+    out.push_str("<ul class=\"bui-plan-features\">")
+    let i: u64 = 0u64
+    while i < bullets.len() {
+        out.push_str("<li>")
+        out.push_str(bloodui.core.escape_html(bullets[i]))
+        out.push_str("</li>")
+        i = i + 1u64
+    }
+    out.push_str("</ul>")
+}
+
+priv fn push_feature_row(mut out: std.bytes.Bytes, item: FeatureItem, reversed: bool) {
+    out.push_str("<div class=\"bui-split")
+    if reversed {
+        out.push_str(" bui-split--reverse")
+    }
+    out.push_str("\"><div class=\"bui-split-content\">")
+    if !item.eyebrow.is_empty() {
+        out.push_str("<div>")
+        out.push_str(bloodui.core.render_badge(item.eyebrow, .Neutral))
+        out.push_str("</div>")
+    }
+    push_text_tag(mut out, "h3", "", item.title)
+    push_text_tag(mut out, "p", "bui-muted", item.description)
+    push_feature_bullets(mut out, item.bullets.view_of())
+    out.push_str("</div><div class=\"bui-split-media\">")
+    out.push_str(item.visual_html)
+    out.push_str("</div></div>")
+}
+
+/// Renders alternating 2-column feature split rows that stack cleanly on mobile.
+pub fn render_feature_split(props: FeatureSplitProps) -> str {
+    let out = std.bytes.Bytes.with_capacity(512u64 + props.items.len() * 256u64)
+    out.push_str("<section class=\"bui-section bui-feature-splits\">")
+    if !props.heading.is_empty() {
+        out.push_str("<div class=\"bui-container\">")
+        push_text_tag(mut out, "h2", "", props.heading)
+        push_text_tag(mut out, "p", "bui-muted", props.subheading)
+        out.push_str("</div>")
+    }
+    let i: u64 = 0u64
+    while i < props.items.len() {
+        push_feature_row(mut out, props.items[i], i % 2u64 == 1u64)
+        i = i + 1u64
+    }
+    out.push_str("</section>")
+    bytes_to_str(move out)
+}
+
+/// Single tier card inside `PricingGridProps`.
+@derive(Eq, Show)
+pub struct PricingTier {
+    pub id: str
+    pub name: str
+    pub price_total: str
+    pub price_equiv: str = ""
+    pub summary: str = ""
+    pub features: Vec<str> = []
+    pub cta_label: str = "Choose plan"
+    pub cta_href: str = "#"
+    pub highlighted: bool = false
+    pub badge: str = ""
+}
+
+/// Configuration properties for `render_pricing_grid`. Defaults to `test_mode: true` as a safety lock.
+@derive(Eq, Show)
+pub struct PricingGridProps {
+    pub heading: str = "Pricing"
+    pub subheading: str = ""
+    pub tiers: Vec<PricingTier> = []
+    pub terms: str = "Cancel anytime. No charge until confirmed."
+    pub test_mode: bool = true
+}
+
+priv fn push_pricing_tier(mut out: std.bytes.Bytes, tier: PricingTier, test_mode: bool) {
+    let tid = bloodui.core.sanitize_id(tier.id)
+    let cta_lbl = if tier.cta_label.is_empty() { "Choose plan" } else { tier.cta_label.clone() }
+    let btn_cls = if tier.highlighted { "bui-btn bui-btn--primary" } else { "bui-btn" }
+    let pop = if tier.highlighted { " bui-pricing-card--popular" } else { "" }
+    out.push_str("<article class=\"bui-pricing-card${pop}\" data-tier-id=\"${tid}\"><div class=\"bui-card-header\">")
+    push_text_tag(mut out, "h3", "", tier.name)
+    if !tier.badge.is_empty() {
+        out.push_str(bloodui.core.render_badge(tier.badge, .Accent))
+    }
+    out.push_str("</div>")
+    push_text_tag(mut out, "div", "bui-plan-price", tier.price_total)
+    push_text_tag(mut out, "div", "bui-muted", tier.price_equiv)
+    push_text_tag(mut out, "p", "bui-muted", tier.summary)
+    push_feature_bullets(mut out, tier.features.view_of())
+    let href = bloodui.core.escape_attr(bloodui.core.sanitize_url(tier.cta_href))
+    let tm = if test_mode { " data-bui-test-mode=\"true\"" } else { "" }
+    out.push_str("<a class=\"${btn_cls}\" href=\"${href}\"${tm}>")
+    out.push_str(bloodui.core.escape_html(cta_lbl))
+    out.push_str("</a></article>")
+}
+
+/// Renders a pricing grid with a test-mode safety lock banner (`test_mode: true` by default) and mandatory terms disclosure.
+pub fn render_pricing_grid(props: PricingGridProps) -> str {
+    let terms_text = if props.terms.is_empty() {
+        "Cancel anytime. No charge until confirmed."
+    } else {
+        props.terms.clone()
+    }
+    let out = std.bytes.Bytes.with_capacity(640u64 + props.tiers.len() * 320u64)
+    let mode_str = if props.test_mode { "true" } else { "false" }
+    out.push_str("<section class=\"bui-section bui-pricing\" data-bui-test-mode=\"${mode_str}\"><div class=\"bui-container\">")
+    push_text_tag(mut out, "h2", "", props.heading)
+    push_text_tag(mut out, "p", "bui-muted", props.subheading)
+    if props.test_mode {
+        out.push_str("<div class=\"bui-pricing-test-banner\" role=\"status\" data-bui-test-mode=\"true\">Test mode active — no live payments or charges are processed.</div>")
+    }
+    out.push_str("</div><div class=\"bui-pricing-grid\">")
+    let i: u64 = 0u64
+    while i < props.tiers.len() {
+        push_pricing_tier(mut out, props.tiers[i], props.test_mode)
+        i = i + 1u64
+    }
+    out.push_str("</div>")
+    push_text_tag(mut out, "p", "bui-container bui-muted bui-pricing-terms", terms_text)
+    out.push_str("</section>")
+    bytes_to_str(move out)
+}
+
+/// Single question-and-answer entry for `render_faq`.
+@derive(Eq, Show)
+pub struct FaqItem {
+    pub id: str
+    pub question: str
+    pub answer: str
+    pub open: bool = false
+}
+
+/// Renders an FAQ section backed by `bloodui.core.render_accordion`.
+pub fn render_faq(id: str, heading: str, items: [FaqItem]) -> str {
+    let acc: Vec<bloodui.core.AccordionItem> = []
+    let i: u64 = 0u64
+    while i < items.len() {
+        let it = items[i]
+        let safe_ans = bloodui.core.escape_html(it.answer)
+        acc.push(bloodui.core.AccordionItem {
+            id: it.id.clone(),
+            title: it.question.clone(),
+            body_html: "<p>${safe_ans}</p>",
+            open: it.open,
+        })
+        i = i + 1u64
+    }
+    let out = std.bytes.Bytes.with_capacity(256u64 + items.len() * 192u64)
+    out.push_str("<section class=\"bui-section bui-faq\">")
+    if !heading.is_empty() {
+        out.push_str("<h2>")
+        out.push_str(bloodui.core.escape_html(heading))
+        out.push_str("</h2>")
+    }
+    out.push_str(bloodui.core.render_accordion(id, acc.view_of()))
+    out.push_str("</section>")
+    bytes_to_str(move out)
+}
+
+/// Configuration properties for `render_waitlist_block`.
+@derive(Eq, Show)
+pub struct WaitlistProps {
+    pub id: str = "waitlist"
+    pub heading: str = "Join the waitlist"
+    pub description: str = ""
+    pub action: str = "/waitlist"
+    pub email_label: str = "Email address"
+    pub email_placeholder: str = "you@example.com"
+    pub submit_label: str = "Join waitlist"
+    pub privacy_note: str = "No spam. Unsubscribe anytime."
+}
+
+/// Renders a waitlist signup block using `bloodui.core.render_contact_field`, a busy-locked submit button, and an explicit privacy note.
+pub fn render_waitlist_block(props: WaitlistProps) -> str {
+    let sid = bloodui.core.sanitize_id(props.id)
+    let submit_lbl = if props.submit_label.is_empty() { "Join waitlist" } else { props.submit_label.clone() }
+    let privacy = if props.privacy_note.is_empty() {
+        "No spam. Unsubscribe anytime."
+    } else {
+        props.privacy_note.clone()
+    }
+    let field_html = bloodui.core.render_contact_field(bloodui.core.ContactFieldProps {
+        id: "${sid}-email",
+        name: "email",
+        label: props.email_label.clone(),
+        placeholder: props.email_placeholder.clone(),
+        purpose: .PersonalEmail,
+        required: true,
+    })
+    let btn_html = bloodui.core.render_button(bloodui.core.ButtonProps {
+        id: "${sid}-submit",
+        label: submit_lbl,
+        variant: .Primary,
+        button_type: .Submit,
+        busy_lock: true,
+    })
+    let out = std.bytes.Bytes.with_capacity(512u64 + field_html.len() + btn_html.len())
+    out.push_str("<section class=\"bui-section bui-waitlist\" id=\"${sid}\">")
+    push_text_tag(mut out, "h2", "", props.heading)
+    push_text_tag(mut out, "p", "bui-muted", props.description)
+    out.push_str("<form class=\"bui-waitlist-form\" method=\"post\" action=\"")
+    out.push_str(bloodui.core.escape_attr(bloodui.core.sanitize_url(props.action)))
+    out.push_str("\">")
+    out.push_str(field_html)
+    out.push_str(btn_html)
+    out.push_str("</form><p class=\"bui-hint bui-waitlist-privacy\">")
+    out.push_str(bloodui.core.escape_html(privacy))
+    out.push_str("</p></section>")
+    bytes_to_str(move out)
+}
+
+/// Single link column inside `LegalFooterProps`.
+@derive(Eq, Show)
+pub struct FooterColumn {
+    pub heading: str
+    pub links: Vec<NavLink> = []
+}
+
+/// Configuration properties for `render_legal_footer`.
+@derive(Eq, Show)
+pub struct LegalFooterProps {
+    pub brand: str = ""
+    pub tagline: str = ""
+    pub copyright: str = ""
+    pub columns: Vec<FooterColumn> = []
+    pub privacy_href: str = "/privacy"
+    pub terms_href: str = "/terms"
+    pub license_label: str = "MIT License"
+    pub license_href: str = "/license"
+}
+
+priv fn push_footer_column(mut out: std.bytes.Bytes, col: FooterColumn) {
+    out.push_str("<div class=\"bui-footer-col\"><h4>")
+    out.push_str(bloodui.core.escape_html(col.heading))
+    out.push_str("</h4><ul class=\"bui-plan-features\">")
+    let i: u64 = 0u64
+    while i < col.links.len() {
+        let lnk = col.links[i]
+        out.push_str("<li><a href=\"")
+        out.push_str(bloodui.core.escape_attr(bloodui.core.sanitize_url(lnk.href)))
+        out.push_str("\">")
+        out.push_str(bloodui.core.escape_html(lnk.label))
+        out.push_str("</a></li>")
+        i = i + 1u64
+    }
+    out.push_str("</ul></div>")
+}
+
+priv fn push_legal_link(mut out: std.bytes.Bytes, label: str, href: str) {
+    if label.is_empty() || href.is_empty() {
+        return
+    }
+    out.push_str("<a href=\"")
+    out.push_str(bloodui.core.escape_attr(bloodui.core.sanitize_url(href)))
+    out.push_str("\">")
+    out.push_str(bloodui.core.escape_html(label))
+    out.push_str("</a>")
+}
+
+/// Renders a multi-column footer with brand summary, copyright line, and legal links (Privacy, Terms, MIT License).
+pub fn render_legal_footer(props: LegalFooterProps) -> str {
+    let out = std.bytes.Bytes.with_capacity(512u64 + props.columns.len() * 192u64)
+    out.push_str("<footer class=\"bui-footer\"><div class=\"bui-footer-grid\">")
+    if !props.brand.is_empty() || !props.tagline.is_empty() {
+        out.push_str("<div class=\"bui-footer-brand\"><strong>")
+        out.push_str(bloodui.core.escape_html(props.brand))
+        out.push_str("</strong>")
+        if !props.tagline.is_empty() {
+            out.push_str("<p class=\"bui-muted\">")
+            out.push_str(bloodui.core.escape_html(props.tagline))
+            out.push_str("</p>")
+        }
+        out.push_str("</div>")
+    }
+    let i: u64 = 0u64
+    while i < props.columns.len() {
+        push_footer_column(mut out, props.columns[i])
+        i = i + 1u64
+    }
+    out.push_str("</div><div class=\"bui-footer-legal\"><span>")
+    out.push_str(bloodui.core.escape_html(props.copyright))
+    out.push_str("</span><nav class=\"bui-nav\" aria-label=\"Legal\">")
+    push_legal_link(mut out, "Privacy", props.privacy_href)
+    push_legal_link(mut out, "Terms", props.terms_href)
+    push_legal_link(mut out, props.license_label, props.license_href)
+    out.push_str("</nav></div></footer>")
+    bytes_to_str(move out)
+}

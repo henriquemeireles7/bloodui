@@ -1,0 +1,224 @@
+namespace bloodui.site
+
+/// Sidebar or pagination link inside `DocsShellProps`.
+@derive(Eq, Show)
+pub struct DocsNavLink {
+    pub label: str
+    pub href: str
+    pub active: bool = false
+}
+
+/// Grouped section of sidebar links inside `DocsShellProps`.
+@derive(Eq, Show)
+pub struct DocsNavGroup {
+    pub title: str
+    pub links: Vec<DocsNavLink> = []
+}
+
+/// Configuration properties for `render_docs_shell`.
+@derive(Eq, Show)
+pub struct DocsShellProps {
+    pub title: str = ""
+    pub subtitle: str = ""
+    pub groups: Vec<DocsNavGroup> = []
+    pub content_html: str = ""
+    pub prev: Option<DocsNavLink> = .None
+    pub next: Option<DocsNavLink> = .None
+}
+
+/// Renders an escaped, copyable code block with a `data-bui-copy-code` button.
+pub fn render_code_block(lang: str, code: str) -> str {
+    let display_lang = if lang.is_empty() { "text" } else { lang }
+    let lang_class = bloodui.core.sanitize_id(display_lang)
+    let out = std.bytes.Bytes.with_capacity(192u64 + code.len())
+    out.push_str("<div class=\"bui-code-block\"><div class=\"bui-code-header\"><span class=\"bui-mono\">")
+    out.push_str(bloodui.core.escape_html(display_lang))
+    out.push_str("</span><button type=\"button\" class=\"bui-code-copy\" data-bui-copy-code aria-label=\"Copy code\">Copy</button></div><pre><code class=\"language-")
+    out.push_str(lang_class)
+    out.push_str("\">")
+    out.push_str(bloodui.core.escape_html(code))
+    out.push_str("</code></pre></div>")
+    bytes_to_str(move out)
+}
+
+priv fn push_docs_link(mut out: std.bytes.Bytes, link: DocsNavLink) {
+    let safe_href = bloodui.core.sanitize_url(link.href)
+    out.push_str("<a class=\"bui-docs-nav-link\" href=\"")
+    out.push_str(bloodui.core.escape_attr(safe_href))
+    out.push_str("\"")
+    if link.active {
+        out.push_str(" aria-current=\"page\"")
+    }
+    out.push_str(">")
+    out.push_str(bloodui.core.escape_html(link.label))
+    out.push_str("</a>")
+}
+
+priv fn push_docs_group(mut out: std.bytes.Bytes, group: DocsNavGroup) {
+    out.push_str("<div class=\"bui-docs-group\">")
+    if !group.title.is_empty() {
+        out.push_str("<div class=\"bui-label\">")
+        out.push_str(bloodui.core.escape_html(group.title))
+        out.push_str("</div>")
+    }
+    let i: u64 = 0u64
+    while i < group.links.len() {
+        push_docs_link(mut out, group.links[i])
+        i = i + 1u64
+    }
+    out.push_str("</div>")
+}
+
+priv fn push_pagination_link(mut out: std.bytes.Bytes, rel: str, prefix: str, opt: Option<DocsNavLink>) {
+    match opt {
+        .None => {}
+        .Some(link) => {
+            let safe_href = bloodui.core.sanitize_url(link.href)
+            out.push_str("<a class=\"bui-btn bui-btn--ghost\" rel=\"")
+            out.push_str(rel)
+            out.push_str("\" href=\"")
+            out.push_str(bloodui.core.escape_attr(safe_href))
+            out.push_str("\">")
+            out.push_str(prefix)
+            out.push_str(bloodui.core.escape_html(link.label))
+            out.push_str("</a>")
+        }
+    }
+}
+
+priv fn push_docs_pagination(mut out: std.bytes.Bytes, prev: Option<DocsNavLink>, next: Option<DocsNavLink>) {
+    let has_prev = match prev { .Some(_) => true, .None => false }
+    let has_next = match next { .Some(_) => true, .None => false }
+    if !has_prev && !has_next {
+        return
+    }
+    out.push_str("<nav class=\"bui-docs-pagination\" aria-label=\"Pagination\">")
+    push_pagination_link(mut out, "prev", "Previous: ", prev)
+    push_pagination_link(mut out, "next", "Next: ", next)
+    out.push_str("</nav>")
+}
+
+/// Renders a documentation layout with sticky sidebar navigation, main prose article, and prev/next pagination.
+pub fn render_docs_shell(props: DocsShellProps) -> str {
+    let out = std.bytes.Bytes.with_capacity(512u64 + props.content_html.len())
+    out.push_str("<div class=\"bui-docs-shell\"><aside class=\"bui-docs-sidebar\" aria-label=\"Documentation\">")
+    let i: u64 = 0u64
+    while i < props.groups.len() {
+        push_docs_group(mut out, props.groups[i])
+        i = i + 1u64
+    }
+    out.push_str("</aside><article class=\"bui-docs-content bui-prose\">")
+    if !props.title.is_empty() {
+        out.push_str("<header><h1>")
+        out.push_str(bloodui.core.escape_html(props.title))
+        out.push_str("</h1>")
+        if !props.subtitle.is_empty() {
+            out.push_str("<p class=\"bui-muted\">")
+            out.push_str(bloodui.core.escape_html(props.subtitle))
+            out.push_str("</p>")
+        }
+        out.push_str("</header>")
+    }
+    out.push_str(props.content_html)
+    push_docs_pagination(mut out, props.prev, props.next)
+    out.push_str("</article></div>")
+    bytes_to_str(move out)
+}
+
+/// Blog post or changelog entry with semantic date, optional version tag, escaped tag badges, and body HTML.
+@derive(Eq, Show)
+pub struct PostEntry {
+    pub slug: str
+    pub title: str
+    pub date: str
+    pub version_tag: str = ""
+    pub summary: str = ""
+    pub tags: Vec<str> = []
+    pub body_html: str = ""
+}
+
+priv fn push_post_tags(mut out: std.bytes.Bytes, tags: [str]) {
+    if tags.len() == 0u64 {
+        return
+    }
+    out.push_str("<div class=\"bui-post-tags\">")
+    let i: u64 = 0u64
+    while i < tags.len() {
+        out.push_str(bloodui.core.render_badge(tags[i], .Neutral))
+        i = i + 1u64
+    }
+    out.push_str("</div>")
+}
+
+priv fn push_post_summary_and_tags(mut out: std.bytes.Bytes, entry: PostEntry) {
+    if !entry.summary.is_empty() {
+        out.push_str("<p class=\"bui-muted\">")
+        out.push_str(bloodui.core.escape_html(entry.summary))
+        out.push_str("</p>")
+    }
+    push_post_tags(mut out, entry.tags.view_of())
+}
+
+priv fn push_changelog_entry(mut out: std.bytes.Bytes, entry: PostEntry) {
+    let sid = bloodui.core.sanitize_id(entry.slug)
+    out.push_str("<article class=\"bui-changelog-entry\" id=\"")
+    out.push_str(sid)
+    out.push_str("\"><div class=\"bui-changelog-meta\">")
+    if !entry.version_tag.is_empty() {
+        out.push_str("<div class=\"bui-changelog-version\">")
+        out.push_str(bloodui.core.escape_html(entry.version_tag))
+        out.push_str("</div>")
+    }
+    out.push_str("<time class=\"bui-post-meta\" datetime=\"")
+    out.push_str(bloodui.core.escape_attr(entry.date))
+    out.push_str("\">")
+    out.push_str(bloodui.core.escape_html(entry.date))
+    out.push_str("</time></div><div class=\"bui-prose\"><h2>")
+    out.push_str(bloodui.core.escape_html(entry.title))
+    out.push_str("</h2>")
+    push_post_summary_and_tags(mut out, entry)
+    out.push_str(entry.body_html)
+    out.push_str("</div></article>")
+}
+
+/// Renders a semantic changelog list of versioned `<article>` entries with `<time>` metadata and badge tags.
+pub fn render_changelog_list(heading: str, entries: [PostEntry]) -> str {
+    let out = std.bytes.Bytes.with_capacity(256u64 + entries.len() * 256u64)
+    out.push_str("<section class=\"bui-section bui-container bui-changelog\">")
+    if !heading.is_empty() {
+        out.push_str("<h1>")
+        out.push_str(bloodui.core.escape_html(heading))
+        out.push_str("</h1>")
+    }
+    let i: u64 = 0u64
+    while i < entries.len() {
+        push_changelog_entry(mut out, entries[i])
+        i = i + 1u64
+    }
+    out.push_str("</section>")
+    bytes_to_str(move out)
+}
+
+/// Renders a single semantic blog post `<article>` with `<time datetime>`, badge tags, and prose body.
+pub fn render_blog_post(entry: PostEntry) -> str {
+    let sid = bloodui.core.sanitize_id(entry.slug)
+    let out = std.bytes.Bytes.with_capacity(384u64 + entry.body_html.len())
+    out.push_str("<article class=\"bui-section bui-container bui-prose bui-blog-post\" id=\"")
+    out.push_str(sid)
+    out.push_str("\"><header class=\"bui-post-header\"><time class=\"bui-post-meta\" datetime=\"")
+    out.push_str(bloodui.core.escape_attr(entry.date))
+    out.push_str("\">")
+    out.push_str(bloodui.core.escape_html(entry.date))
+    out.push_str("</time>")
+    if !entry.version_tag.is_empty() {
+        out.push_str(bloodui.core.render_badge(entry.version_tag, .Accent))
+    }
+    out.push_str("<h1>")
+    out.push_str(bloodui.core.escape_html(entry.title))
+    out.push_str("</h1>")
+    push_post_summary_and_tags(mut out, entry)
+    out.push_str("</header><div class=\"bui-post-body\">")
+    out.push_str(entry.body_html)
+    out.push_str("</div></article>")
+    bytes_to_str(move out)
+}

@@ -1,0 +1,328 @@
+namespace bloodui.site
+
+/// OpenGraph, Twitter card, and canonical link metadata for `<head>`.
+@derive(Eq, Show)
+pub struct OpenGraphMeta {
+    pub title: str = ""
+    pub description: str = ""
+    pub og_type: str = "website"
+    pub url: str = ""
+    pub image: str = ""
+    pub site_name: str = ""
+    pub twitter_card: str = "summary_large_image"
+    pub twitter_handle: str = ""
+}
+
+priv fn push_meta_prop(mut out: std.bytes.Bytes, prop: str, value: str) {
+    if value.is_empty() {
+        return
+    }
+    out.push_str("<meta property=\"")
+    out.push_str(prop)
+    out.push_str("\" content=\"")
+    out.push_str(bloodui.core.escape_attr(value))
+    out.push_str("\"/>\n")
+}
+
+priv fn push_meta_name(mut out: std.bytes.Bytes, name: str, value: str) {
+    if value.is_empty() {
+        return
+    }
+    out.push_str("<meta name=\"")
+    out.push_str(name)
+    out.push_str("\" content=\"")
+    out.push_str(bloodui.core.escape_attr(value))
+    out.push_str("\"/>\n")
+}
+
+priv fn safe_non_hash_url(url: str) -> str {
+    if url.is_empty() {
+        return ""
+    }
+    let clean = bloodui.core.sanitize_url(url)
+    if clean == "#" { "" } else { clean }
+}
+
+/// Renders escaped OpenGraph, Twitter card, and `<link rel="canonical">` meta tags.
+pub fn render_open_graph_tags(og: OpenGraphMeta) -> str {
+    let og_type = if og.og_type.is_empty() { "website" } else { og.og_type }
+    let card = if og.twitter_card.is_empty() { "summary" } else { og.twitter_card }
+    let safe_url = safe_non_hash_url(og.url)
+    let safe_img = safe_non_hash_url(og.image)
+    let out = std.bytes.Bytes.with_capacity(512u64)
+    push_meta_prop(mut out, "og:title", og.title)
+    push_meta_prop(mut out, "og:description", og.description)
+    push_meta_prop(mut out, "og:type", og_type)
+    push_meta_prop(mut out, "og:site_name", og.site_name)
+    push_meta_prop(mut out, "og:url", safe_url)
+    push_meta_prop(mut out, "og:image", safe_img)
+    push_meta_name(mut out, "twitter:card", card)
+    push_meta_name(mut out, "twitter:title", og.title)
+    push_meta_name(mut out, "twitter:description", og.description)
+    push_meta_name(mut out, "twitter:site", og.twitter_handle)
+    if !safe_url.is_empty() {
+        out.push_str("<link rel=\"canonical\" href=\"")
+        out.push_str(bloodui.core.escape_attr(safe_url))
+        out.push_str("\"/>\n")
+    }
+    bytes_to_str(move out)
+}
+
+/// Structured JSON-LD document embedded in `<script type="application/ld+json">`.
+@derive(Eq, Show)
+pub struct JsonLdDoc {
+    pub schema_type: str = "WebPage"
+    pub name: str = ""
+    pub description: str = ""
+    pub url: str = ""
+    pub image: str = ""
+    pub author: str = ""
+    pub date_published: str = ""
+}
+
+priv fn hex_nibble(n: u8) -> u8 {
+    if n < 10u8 { 48u8 + n } else { 87u8 + n }
+}
+
+priv fn push_json_ctrl(mut out: std.bytes.Bytes, b: u8) {
+    out.push_str("\\u00")
+    out.push_byte(hex_nibble((b >> 4u8) & 15u8))
+    out.push_byte(hex_nibble(b & 15u8))
+}
+
+priv fn push_json_byte(mut out: std.bytes.Bytes, b: u8) {
+    match b {
+        34u8 => out.push_str("\\\"")
+        92u8 => out.push_str("\\\\")
+        10u8 => out.push_str("\\n")
+        13u8 => out.push_str("\\r")
+        9u8 => out.push_str("\\t")
+        60u8 => out.push_str("\\u003c")
+        62u8 => out.push_str("\\u003e")
+        38u8 => out.push_str("\\u0026")
+        _ => {
+            if b < 32u8 {
+                push_json_ctrl(mut out, b)
+            } else {
+                out.push_byte(b)
+            }
+        }
+    }
+}
+
+priv fn push_json_str(mut out: std.bytes.Bytes, s: str) {
+    let raw: [u8] = s
+    out.push_byte(34u8)
+    let i: u64 = 0u64
+    while i < raw.len() {
+        push_json_byte(mut out, raw[i])
+        i = i + 1u64
+    }
+    out.push_byte(34u8)
+}
+
+priv fn push_json_field(mut out: std.bytes.Bytes, key: str, value: str) {
+    if value.is_empty() {
+        return
+    }
+    out.push_str(",")
+    push_json_str(mut out, key)
+    out.push_str(":")
+    push_json_str(mut out, value)
+}
+
+/// Renders a JSON-LD `<script type="application/ld+json">` tag with `<` escaped as `\u003c` so it cannot break out of `<script>`.
+pub fn render_json_ld(doc: JsonLdDoc) -> str {
+    let stype = if doc.schema_type.is_empty() { "WebPage" } else { doc.schema_type }
+    let out = std.bytes.Bytes.with_capacity(320u64)
+    out.push_str("<script type=\"application/ld+json\">{\"@context\":\"https://schema.org\",\"@type\":")
+    push_json_str(mut out, stype)
+    push_json_field(mut out, "name", doc.name)
+    push_json_field(mut out, "description", doc.description)
+    push_json_field(mut out, "url", safe_non_hash_url(doc.url))
+    push_json_field(mut out, "image", safe_non_hash_url(doc.image))
+    push_json_field(mut out, "author", doc.author)
+    push_json_field(mut out, "datePublished", doc.date_published)
+    out.push_str("}</script>")
+    bytes_to_str(move out)
+}
+
+/// Single URL entry for `render_sitemap_xml`.
+@derive(Eq, Show)
+pub struct SitemapEntry {
+    pub loc: str
+    pub lastmod: str = ""
+    pub changefreq: str = ""
+    pub priority: str = ""
+}
+
+priv fn push_xml_escaped(mut out: std.bytes.Bytes, s: str) {
+    let raw: [u8] = s
+    let i: u64 = 0u64
+    while i < raw.len() {
+        let b = raw[i]
+        match b {
+            38u8 => out.push_str("&amp;")
+            60u8 => out.push_str("&lt;")
+            62u8 => out.push_str("&gt;")
+            34u8 => out.push_str("&quot;")
+            39u8 => out.push_str("&apos;")
+            _ => out.push_byte(b)
+        }
+        i = i + 1u64
+    }
+}
+
+priv fn push_xml_tag(mut out: std.bytes.Bytes, tag: str, value: str) {
+    if value.is_empty() {
+        return
+    }
+    out.push_str("    <")
+    out.push_str(tag)
+    out.push_str(">")
+    push_xml_escaped(mut out, value)
+    out.push_str("</")
+    out.push_str(tag)
+    out.push_str(">\n")
+}
+
+/// Renders a valid XML sitemap (`sitemap.xml`) with XML entity escaping on all fields.
+pub fn render_sitemap_xml(entries: [SitemapEntry]) -> str {
+    let out = std.bytes.Bytes.with_capacity(256u64 + entries.len() * 140u64)
+    out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
+    out.push_str("<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n")
+    let i: u64 = 0u64
+    while i < entries.len() {
+        let e = entries[i]
+        let safe_loc = safe_non_hash_url(e.loc)
+        if !safe_loc.is_empty() {
+            out.push_str("  <url>\n")
+            push_xml_tag(mut out, "loc", safe_loc)
+            push_xml_tag(mut out, "lastmod", e.lastmod)
+            push_xml_tag(mut out, "changefreq", e.changefreq)
+            push_xml_tag(mut out, "priority", e.priority)
+            out.push_str("  </url>\n")
+        }
+        i = i + 1u64
+    }
+    out.push_str("</urlset>\n")
+    bytes_to_str(move out)
+}
+
+/// Configuration for `render_robots_txt`.
+@derive(Eq, Show)
+pub struct RobotsConfig {
+    pub user_agent: str = "*"
+    pub allow_paths: Vec<str> = []
+    pub disallow_paths: Vec<str> = []
+    pub sitemap_url: str = ""
+}
+
+priv fn strip_line_breaks(s: str) -> str {
+    let raw: [u8] = s
+    let out = std.bytes.Bytes.with_capacity(raw.len())
+    let i: u64 = 0u64
+    while i < raw.len() {
+        let b = raw[i]
+        if b != 10u8 && b != 13u8 {
+            out.push_byte(b)
+        }
+        i = i + 1u64
+    }
+    bytes_to_str(move out)
+}
+
+priv fn push_robots_directives(mut out: std.bytes.Bytes, directive: str, paths: [str]) {
+    let i: u64 = 0u64
+    while i < paths.len() {
+        let clean = strip_line_breaks(paths[i])
+        if !clean.is_empty() {
+            out.push_str(directive)
+            out.push_str(": ")
+            out.push_str(clean)
+            out.push_str("\n")
+        }
+        i = i + 1u64
+    }
+}
+
+/// Renders a clean `robots.txt` file with line-break sanitization against directive injection.
+pub fn render_robots_txt(cfg: RobotsConfig) -> str {
+    let ua = strip_line_breaks(cfg.user_agent)
+    let agent = if ua.is_empty() { "*" } else { ua }
+    let out = std.bytes.Bytes.with_capacity(192u64)
+    out.push_str("User-agent: ")
+    out.push_str(agent)
+    out.push_str("\n")
+    push_robots_directives(mut out, "Allow", cfg.allow_paths.view_of())
+    push_robots_directives(mut out, "Disallow", cfg.disallow_paths.view_of())
+    let sm = safe_non_hash_url(strip_line_breaks(cfg.sitemap_url))
+    if !sm.is_empty() {
+        out.push_str("\nSitemap: ")
+        out.push_str(sm)
+        out.push_str("\n")
+    }
+    bytes_to_str(move out)
+}
+
+/// Documentation link entry for `render_llms_txt`.
+@derive(Eq, Show)
+pub struct LlmsDocLink {
+    pub title: str
+    pub url: str
+    pub summary: str = ""
+}
+
+/// Configuration for `render_llms_txt` following the `llms.txt` discovery convention.
+@derive(Eq, Show)
+pub struct LlmsTxtConfig {
+    pub project_name: str
+    pub tagline: str = ""
+    pub overview: str = ""
+    pub links: Vec<LlmsDocLink> = []
+}
+
+priv fn push_llms_link(mut out: std.bytes.Bytes, item: LlmsDocLink) {
+    let safe_url = safe_non_hash_url(strip_line_breaks(item.url))
+    if safe_url.is_empty() {
+        return
+    }
+    out.push_str("- [")
+    out.push_str(strip_line_breaks(item.title))
+    out.push_str("](")
+    out.push_str(safe_url)
+    out.push_str(")")
+    let sum = strip_line_breaks(item.summary)
+    if !sum.is_empty() {
+        out.push_str(": ")
+        out.push_str(sum)
+    }
+    out.push_str("\n")
+}
+
+/// Renders a machine-readable `llms.txt` summary with project overview and sanitized documentation links.
+pub fn render_llms_txt(cfg: LlmsTxtConfig) -> str {
+    let out = std.bytes.Bytes.with_capacity(256u64 + cfg.links.len() * 96u64)
+    out.push_str("# ")
+    out.push_str(strip_line_breaks(cfg.project_name))
+    out.push_str("\n")
+    if !cfg.tagline.is_empty() {
+        out.push_str("\n> ")
+        out.push_str(strip_line_breaks(cfg.tagline))
+        out.push_str("\n")
+    }
+    if !cfg.overview.is_empty() {
+        out.push_str("\n")
+        out.push_str(cfg.overview)
+        out.push_str("\n")
+    }
+    if cfg.links.len() > 0u64 {
+        out.push_str("\n## Docs\n\n")
+        let i: u64 = 0u64
+        while i < cfg.links.len() {
+            push_llms_link(mut out, cfg.links[i])
+            i = i + 1u64
+        }
+    }
+    bytes_to_str(move out)
+}

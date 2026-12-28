@@ -1,0 +1,6 @@
+namespace bloodui.site
+
+test "bootstrap package_name and version" {
+    assert package_name() == "bloodui.site"
+    assert version() == "0.1.0"
+}

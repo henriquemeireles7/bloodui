@@ -1,0 +1,6 @@
+namespace bloodui.core
+
+test "bootstrap package_name and version" {
+    assert package_name() == "bloodui.core"
+    assert version() == "0.1.0"
+}

@@ -1,0 +1,6 @@
+namespace bloodui.themes
+
+test "bootstrap package_name and version" {
+    assert package_name() == "bloodui.themes"
+    assert version() == "0.1.0"
+}

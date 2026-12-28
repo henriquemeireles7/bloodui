@@ -1,9 +1,60 @@
 namespace bloodui.core
 
+/// Returns the canonical package name for the headless core primitives layer.
 pub fn package_name() -> str {
     "bloodui.core"
 }
 
+/// Returns the semantic version of `bloodui.core`.
 pub fn version() -> str {
     "0.1.0"
+}
+
+/// Semantic visual tone used across badges, cards, toasts, and status elements.
+@derive(Copy, Eq, Show)
+pub enum Tone {
+    Neutral,
+    Accent,
+    Success,
+    Warning,
+    Danger,
+}
+
+/// Semantic heading level used by configurable primitives such as `EmptyState`.
+@derive(Copy, Eq, Show)
+pub enum HeadingLevel {
+    H2,
+    H3,
+    H4,
+}
+
+/// A simple key-value pair for structured descriptions and approval summaries.
+@derive(Eq, Show)
+pub struct KeyVal {
+    pub label: str
+    pub value: str
+}
+
+/// Converts a `Tone` enum variant to its lowercase `data-tone` attribute value.
+pub fn tone_attr(tone: Tone) -> str {
+    match tone {
+        .Neutral => "neutral"
+        .Accent => "accent"
+        .Success => "success"
+        .Warning => "warning"
+        .Danger => "danger"
+    }
+}
+
+/// Converts a `HeadingLevel` enum variant to its lowercase HTML heading tag name.
+pub fn heading_tag(level: HeadingLevel) -> str {
+    match level {
+        .H2 => "h2"
+        .H3 => "h3"
+        .H4 => "h4"
+    }
+}
+
+priv fn bytes_to_str(move out: std.bytes.Bytes) -> str {
+    try { std.bytes.Bytes.into_str(move out)? } catch { _ => "" }
 }

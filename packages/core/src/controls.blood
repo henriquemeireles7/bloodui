@@ -1,0 +1,308 @@
+namespace bloodui.core
+
+/// Visual emphasis variant for `Button`.
+@derive(Copy, Eq, Show)
+pub enum ButtonVariant {
+    Primary,
+    Secondary,
+    Ghost,
+    Danger,
+}
+
+/// HTML `type` attribute for `Button`. Defaults to `Button` so forms are never submitted accidentally.
+@derive(Copy, Eq, Show)
+pub enum ButtonType {
+    Button,
+    Submit,
+    Reset,
+}
+
+/// Configuration properties for `render_button`.
+@derive(Eq, Show)
+pub struct ButtonProps {
+    pub id: str = ""
+    pub label: str = ""
+    pub variant: ButtonVariant = .Primary
+    pub button_type: ButtonType = .Button
+    pub disabled: bool = false
+    pub busy: bool = false
+    pub busy_lock: bool = false
+    pub disabled_reason: str = ""
+    pub aria_label: str = ""
+    pub name: str = ""
+    pub value: str = ""
+}
+
+priv fn button_variant_class(v: ButtonVariant) -> str {
+    match v {
+        .Primary => "bui-btn bui-btn--primary"
+        .Secondary => "bui-btn bui-btn--secondary"
+        .Ghost => "bui-btn bui-btn--ghost"
+        .Danger => "bui-btn bui-btn--danger"
+    }
+}
+
+priv fn button_type_attr(t: ButtonType) -> str {
+    match t {
+        .Button => "button"
+        .Submit => "submit"
+        .Reset => "reset"
+    }
+}
+
+priv fn push_opt_attr(mut out: std.bytes.Bytes, name: str, value: str) {
+    if !value.is_empty() {
+        out.push_str(" ")
+        out.push_str(name)
+        out.push_str("=\"")
+        out.push_str(escape_attr(value))
+        out.push_str("\"")
+    }
+}
+
+priv fn push_button_state_attrs(mut out: std.bytes.Bytes, props: ButtonProps, reason_id: str) {
+    if props.busy {
+        out.push_str(" aria-busy=\"true\"")
+    }
+    let off = props.disabled || props.busy || !props.disabled_reason.is_empty()
+    if off {
+        out.push_str(" aria-disabled=\"true\"")
+    }
+    if props.busy_lock {
+        out.push_str(" data-bui-busy-lock=\"true\"")
+    }
+    if !reason_id.is_empty() {
+        out.push_str(" aria-describedby=\"")
+        out.push_str(reason_id)
+        out.push_str("\"")
+    }
+}
+
+/// Renders an accessible button that keeps keyboard focus via `aria-disabled` (never native `disabled`) and supports busy locks and disabled reasons.
+pub fn render_button(props: ButtonProps) -> str {
+    let has_reason = !props.disabled_reason.is_empty()
+    let has_id = !props.id.is_empty()
+    let sid = if has_id { sanitize_id(props.id) } else { "" }
+    let reason_id = if !has_reason {
+        ""
+    } else if has_id {
+        "${sid}-reason"
+    } else {
+        "bui-btn-reason"
+    }
+    let out = std.bytes.Bytes.with_capacity(192u64 + props.label.len() + props.disabled_reason.len())
+    out.push_str("<button type=\"")
+    out.push_str(button_type_attr(props.button_type))
+    out.push_str("\" class=\"")
+    out.push_str(button_variant_class(props.variant))
+    out.push_str("\"")
+    if has_id {
+        out.push_str(" id=\"")
+        out.push_str(sid)
+        out.push_str("\"")
+    }
+    push_opt_attr(mut out, "name", props.name)
+    push_opt_attr(mut out, "value", props.value)
+    push_opt_attr(mut out, "aria-label", props.aria_label)
+    push_button_state_attrs(mut out, props, reason_id)
+    out.push_str(">")
+    out.push_str(escape_html(props.label))
+    out.push_str("</button>")
+    if has_reason {
+        out.push_str("<span id=\"")
+        out.push_str(reason_id)
+        out.push_str("\" class=\"bui-hint\">")
+        out.push_str(escape_html(props.disabled_reason))
+        out.push_str("</span>")
+    }
+    bytes_to_str(move out)
+}
+
+/// Renders a semantic badge with escaped text and a `data-tone` attribute.
+pub fn render_badge(label: str, tone: Tone) -> str {
+    let out = std.bytes.Bytes.with_capacity(64u64 + label.len())
+    out.push_str("<span class=\"bui-badge\" data-tone=\"")
+    out.push_str(tone_attr(tone))
+    out.push_str("\">")
+    out.push_str(escape_html(label))
+    out.push_str("</span>")
+    bytes_to_str(move out)
+}
+
+/// Semantic HTML element tag for `render_card`.
+@derive(Copy, Eq, Show)
+pub enum CardTag {
+    Article,
+    Section,
+    Div,
+}
+
+priv fn card_tag_name(tag: CardTag) -> str {
+    match tag {
+        .Article => "article"
+        .Section => "section"
+        .Div => "div"
+    }
+}
+
+/// Renders a semantic card container, escaping `heading` while allowing trusted inner `body_html`.
+pub fn render_card(tag: CardTag, tone: Tone, heading: str, body_html: str) -> str {
+    let tname = card_tag_name(tag)
+    let out = std.bytes.Bytes.with_capacity(96u64 + heading.len() + body_html.len())
+    out.push_str("<")
+    out.push_str(tname)
+    out.push_str(" class=\"bui-card\" data-tone=\"")
+    out.push_str(tone_attr(tone))
+    out.push_str("\">")
+    if !heading.is_empty() {
+        out.push_str("<h3 class=\"bui-card-title\">")
+        out.push_str(escape_html(heading))
+        out.push_str("</h3>")
+    }
+    out.push_str(body_html)
+    out.push_str("</")
+    out.push_str(tname)
+    out.push_str(">")
+    bytes_to_str(move out)
+}
+
+/// Renders an avatar with initials fallback, sanitized image URL, and proper decorative or `role="img"` semantics.
+pub fn render_avatar(name: str, img_url: str, decorative: bool) -> str {
+    let initials = escape_html(initials_of(name))
+    let out = std.bytes.Bytes.with_capacity(128u64 + name.len() + img_url.len())
+    if decorative {
+        out.push_str("<span class=\"bui-avatar\" aria-hidden=\"true\">")
+    } else {
+        out.push_str("<span class=\"bui-avatar\" role=\"img\" aria-label=\"")
+        out.push_str(escape_attr(name))
+        out.push_str("\">")
+    }
+    out.push_str(initials)
+    if !img_url.is_empty() {
+        let safe_url = sanitize_url(img_url)
+        if safe_url != "#" {
+            out.push_str("<img class=\"bui-avatar-img\" src=\"")
+            out.push_str(escape_attr(safe_url))
+            out.push_str("\" alt=\"\"/>")
+        }
+    }
+    out.push_str("</span>")
+    bytes_to_str(move out)
+}
+
+/// Severity tone for inline `Alert` banners.
+@derive(Copy, Eq, Show)
+pub enum AlertTone {
+    Info,
+    Success,
+    Warning,
+    Danger,
+}
+
+priv fn alert_tone_attr(tone: AlertTone) -> str {
+    match tone {
+        .Info => "info"
+        .Success => "success"
+        .Warning => "warning"
+        .Danger => "danger"
+    }
+}
+
+priv fn alert_role(tone: AlertTone) -> str {
+    match tone {
+        .Info => "status"
+        .Success => "status"
+        .Warning => "alert"
+        .Danger => "alert"
+    }
+}
+
+/// Renders an inline alert banner using `role="alert"` for Warning/Danger and `role="status"` for Info/Success.
+pub fn render_alert(tone: AlertTone, title: str, message: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(128u64 + title.len() + message.len())
+    out.push_str("<div class=\"bui-alert\" role=\"")
+    out.push_str(alert_role(tone))
+    out.push_str("\" data-tone=\"")
+    out.push_str(alert_tone_attr(tone))
+    out.push_str("\">")
+    if !title.is_empty() {
+        out.push_str("<strong class=\"bui-alert-title\">")
+        out.push_str(escape_html(title))
+        out.push_str("</strong>")
+    }
+    if !message.is_empty() {
+        out.push_str("<p class=\"bui-alert-message\">")
+        out.push_str(escape_html(message))
+        out.push_str("</p>")
+    }
+    out.push_str("</div>")
+    bytes_to_str(move out)
+}
+
+/// State kind for `EmptyState`, controlling live-region role announcements.
+@derive(Copy, Eq, Show)
+pub enum EmptyKind {
+    Empty,
+    Loading,
+    Error,
+}
+
+/// Configuration properties for `render_empty_state`.
+@derive(Eq, Show)
+pub struct EmptyStateProps {
+    pub kind: EmptyKind = .Empty
+    pub heading_level: HeadingLevel = .H2
+    pub title: str = ""
+    pub description: str = ""
+    pub action_html: str = ""
+}
+
+priv fn empty_kind_attr(kind: EmptyKind) -> str {
+    match kind {
+        .Empty => "empty"
+        .Loading => "loading"
+        .Error => "error"
+    }
+}
+
+priv fn empty_role_attr(kind: EmptyKind) -> str {
+    match kind {
+        .Empty => ""
+        .Loading => "status"
+        .Error => "alert"
+    }
+}
+
+/// Renders an empty, loading, or error state block with configurable heading level and appropriate live-region role.
+pub fn render_empty_state(props: EmptyStateProps) -> str {
+    let htag = heading_tag(props.heading_level)
+    let role = empty_role_attr(props.kind)
+    let out = std.bytes.Bytes.with_capacity(160u64 + props.title.len() + props.description.len() + props.action_html.len())
+    out.push_str("<div class=\"bui-empty\" data-kind=\"")
+    out.push_str(empty_kind_attr(props.kind))
+    out.push_str("\"")
+    if !role.is_empty() {
+        out.push_str(" role=\"")
+        out.push_str(role)
+        out.push_str("\"")
+    }
+    out.push_str("><")
+    out.push_str(htag)
+    out.push_str(" class=\"bui-empty-title\">")
+    out.push_str(escape_html(props.title))
+    out.push_str("</")
+    out.push_str(htag)
+    out.push_str(">")
+    if !props.description.is_empty() {
+        out.push_str("<p class=\"bui-empty-desc\">")
+        out.push_str(escape_html(props.description))
+        out.push_str("</p>")
+    }
+    if !props.action_html.is_empty() {
+        out.push_str("<div class=\"bui-empty-action\">")
+        out.push_str(props.action_html)
+        out.push_str("</div>")
+    }
+    out.push_str("</div>")
+    bytes_to_str(move out)
+}

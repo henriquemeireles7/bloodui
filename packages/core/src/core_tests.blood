@@ -1,6 +1,417 @@
 namespace bloodui.core
 
-test "bootstrap package_name and version" {
+test "package metadata and enum helpers" {
     assert package_name() == "bloodui.core"
     assert version() == "0.1.0"
+    assert tone_attr(.Neutral) == "neutral"
+    assert tone_attr(.Accent) == "accent"
+    assert tone_attr(.Success) == "success"
+    assert tone_attr(.Warning) == "warning"
+    assert tone_attr(.Danger) == "danger"
+    assert heading_tag(.H2) == "h2"
+    assert heading_tag(.H3) == "h3"
+    assert heading_tag(.H4) == "h4"
+}
+
+test "escape_html, escape_attr, sanitize_url, and sanitize_id block XSS" {
+    assert escape_html("plain text") == "plain text"
+    assert escape_html("<script>alert(\"x\" & 'y')</script>") == "&lt;script&gt;alert(&quot;x&quot; &amp; &#39;y&#39;)&lt;/script&gt;"
+    assert escape_attr("`a\"b'c`") == "&#96;a&quot;b&#39;c&#96;"
+
+    assert sanitize_url("https://example.com/a?x=1") == "https://example.com/a?x=1"
+    assert sanitize_url("http://example.com") == "http://example.com"
+    assert sanitize_url("mailto:hi@example.com") == "mailto:hi@example.com"
+    assert sanitize_url("/pricing") == "/pricing"
+    assert sanitize_url("#top") == "#top"
+    assert sanitize_url("docs/start.html") == "docs/start.html"
+    assert sanitize_url("javascript:alert(1)") == "#"
+    assert sanitize_url("  JaVaScRiPt:alert(1)") == "#"
+    assert sanitize_url("data:text/html,<script>alert(1)</script>") == "#"
+    assert sanitize_url("vbscript:msgbox(1)") == "#"
+    assert sanitize_url("   ") == "#"
+
+    assert sanitize_id("my_field-1") == "my_field-1"
+    assert sanitize_id("bad id!<script>") == "badidscript"
+    assert sanitize_id("!!!") == "bui-id"
+    assert sanitize_id("") == "bui-id"
+}
+
+test "unknown-never-zero formatting, clean_code, and initials_of" {
+    assert UNKNOWN_DASH == "—"
+    assert format_metric_i64(.None, "ms", "") == "—"
+    assert format_metric_i64(.None, "ms", "Unknown") == "Unknown"
+    assert format_metric_i64(.Some(0i64), "ms", "") == "0ms"
+    assert format_metric_i64(.Some(-42i64), " ms", "") == "-42 ms"
+
+    assert format_metric_f64(.None, 2u64, "s", "") == "—"
+    assert format_metric_f64(.Some(std.f64.NAN), 2u64, "s", "N/A") == "N/A"
+    assert format_metric_f64(.Some(std.f64.INFINITY), 2u64, "s", "") == "—"
+    assert format_metric_f64(.Some(3.05), 2u64, "s", "") == "3.05s"
+    assert format_metric_f64(.Some(-0.001), 1u64, "", "") == "0.0"
+    assert format_percent(.None, "") == "—"
+    assert format_percent(.Some(99.5), "") == "99.5%"
+
+    assert format_money_cents(.None, "$", "") == "—"
+    assert format_money_cents(.None, "$", "TBD") == "TBD"
+    assert format_money_cents(.Some(0i64), "$", "") == "$0.00"
+    assert format_money_cents(.Some(1205i64), "$", "") == "$12.05"
+    assert format_money_cents(.Some(-50i64), "$", "") == "-$0.50"
+    assert format_money_cents(.Some(999i64), "€", "") == "€9.99"
+
+    assert clean_code("123 456", 6u64) == "123456"
+    assert clean_code("12-34-56-78", 6u64) == "123456"
+    assert clean_code("abc", 6u64) == ""
+
+    assert initials_of("Ana Maria Costa") == "AC"
+    assert initials_of(" zeny ") == "Z"
+    assert initials_of("🦊 Fox") == "🦊F"
+    assert initials_of("   ") == "?"
+}
+
+test "primitive 1: Button defaults, busy lock, aria-disabled, no native disabled" {
+    let plain = render_button(ButtonProps { label: "Save" })
+    assert plain.contains("type=\"button\"")
+    assert plain.contains("class=\"bui-btn bui-btn--primary\"")
+    assert !plain.contains("aria-busy")
+    assert !plain.contains("aria-disabled")
+    assert !plain.contains(" disabled")
+
+    let busy = render_button(ButtonProps {
+        id: "pub",
+        label: "Publish",
+        variant: .Danger,
+        button_type: .Submit,
+        busy: true,
+        busy_lock: true,
+    })
+    assert busy.contains("type=\"submit\"")
+    assert busy.contains("bui-btn--danger")
+    assert busy.contains("aria-busy=\"true\"")
+    assert busy.contains("aria-disabled=\"true\"")
+    assert busy.contains("data-bui-busy-lock=\"true\"")
+    assert !busy.contains(" disabled=")
+
+    let reasoned = render_button(ButtonProps {
+        id: "go",
+        label: "Publish",
+        disabled_reason: "Add a <title> first.",
+    })
+    assert reasoned.contains("aria-disabled=\"true\"")
+    assert reasoned.contains("aria-describedby=\"go-reason\"")
+    assert reasoned.contains("<span id=\"go-reason\" class=\"bui-hint\">Add a &lt;title&gt; first.</span>")
+}
+
+test "primitives 2-6: Badge, Card, Avatar, Alert, EmptyState" {
+    let badge = render_badge("<Approved>", .Success)
+    assert badge == "<span class=\"bui-badge\" data-tone=\"success\">&lt;Approved&gt;</span>"
+
+    let card = render_card(.Article, .Accent, "Hello <b>", "<p>Body</p>")
+    assert card == "<article class=\"bui-card\" data-tone=\"accent\"><h3 class=\"bui-card-title\">Hello &lt;b&gt;</h3><p>Body</p></article>"
+
+    let av_ok = render_avatar("Ana Costa", "https://cdn.example.com/a.jpg", false)
+    assert av_ok.contains("role=\"img\" aria-label=\"Ana Costa\"")
+    assert av_ok.contains("AC<img class=\"bui-avatar-img\" src=\"https://cdn.example.com/a.jpg\" alt=\"\"/>")
+
+    let av_xss = render_avatar("Ana Costa", "javascript:alert(1)", false)
+    assert !av_xss.contains("<img")
+    assert !av_xss.contains("javascript:")
+
+    let av_dec = render_avatar("Ana Costa", "", true)
+    assert av_dec == "<span class=\"bui-avatar\" aria-hidden=\"true\">AC</span>"
+
+    let al_info = render_alert(.Info, "Heads up", "Synced.")
+    assert al_info.contains("role=\"status\"")
+    assert al_info.contains("data-tone=\"info\"")
+    let al_danger = render_alert(.Danger, "Failed", "Try again.")
+    assert al_danger.contains("role=\"alert\"")
+    assert al_danger.contains("data-tone=\"danger\"")
+
+    let es_empty = render_empty_state(EmptyStateProps { kind: .Empty, heading_level: .H3, title: "No posts" })
+    assert !es_empty.contains("role=")
+    assert es_empty.contains("<h3 class=\"bui-empty-title\">No posts</h3>")
+
+    let es_load = render_empty_state(EmptyStateProps { kind: .Loading, title: "Loading" })
+    assert es_load.contains("role=\"status\"")
+
+    let es_err = render_empty_state(EmptyStateProps { kind: .Error, title: "Failed", action_html: "<button>Retry</button>" })
+    assert es_err.contains("role=\"alert\"")
+    assert es_err.contains("<button>Retry</button>")
+}
+
+test "primitives 7-11: FormField, Select, ContactField, CodeInput, MoneyInput" {
+    let inp = render_text_input(FieldProps {
+        id: "title",
+        label: "Title",
+        value: "\"Hi\"",
+        hint: "Up to 80 chars.",
+        error: "Add a title.",
+    })
+    assert inp.contains("<label class=\"bui-label\" for=\"title\">Title</label>")
+    assert inp.contains("aria-invalid=\"true\"")
+    assert inp.contains("aria-describedby=\"title-hint title-error\"")
+    assert inp.contains("<p id=\"title-error\" class=\"bui-error\" role=\"alert\">Add a title.</p>")
+
+    let clean_inp = render_text_input(FieldProps { id: "plain", label: "Plain" })
+    assert !clean_inp.contains("aria-invalid")
+    assert !clean_inp.contains("aria-describedby")
+
+    let area = render_textarea(FieldProps { id: "bio", label: "Bio", value: "<tag>", rows: 5u64 })
+    assert area.contains("<textarea id=\"bio\"")
+    assert area.contains("rows=\"5\"")
+    assert area.contains(">&lt;tag&gt;</textarea>")
+
+    let sel = render_select(SelectProps {
+        id: "role",
+        label: "Role",
+        selected: "editor",
+        options: [
+            SelectOption { value: "viewer", label: "Viewer" },
+            SelectOption { value: "editor", label: "Editor" },
+            SelectOption { value: "owner", label: "Owner", disabled: true },
+        ],
+    })
+    assert sel.contains("<select id=\"role\"")
+    assert sel.contains("<option value=\"editor\" selected>Editor</option>")
+    assert sel.contains("<option value=\"owner\" disabled>Owner</option>")
+
+    let invite = render_contact_field(ContactFieldProps { id: "inv", label: "Invite", purpose: .InviteEmail })
+    assert invite.contains("type=\"email\"")
+    assert invite.contains("inputmode=\"email\"")
+    assert invite.contains("autocomplete=\"off\"")
+    assert invite.contains("spellcheck=\"false\"")
+    assert invite.contains("autocapitalize=\"none\"")
+    assert invite.contains("data-bui-purpose=\"invite-email\"")
+
+    let phone = render_contact_field(ContactFieldProps { id: "tel", label: "Phone", purpose: .Phone })
+    assert phone.contains("type=\"tel\"")
+    assert phone.contains("autocomplete=\"tel\"")
+
+    let code = render_code_input(CodeInputProps { id: "otp", label: "Code", value: "123 456", length: 6u64 })
+    assert code.contains("type=\"text\"")
+    assert code.contains("inputmode=\"numeric\"")
+    assert code.contains("autocomplete=\"one-time-code\"")
+    assert code.contains("maxlength=\"6\"")
+    assert code.contains("data-bui-component=\"code-input\"")
+    assert code.contains("value=\"123456\"")
+
+    let money = render_money_input(MoneyInputProps { id: "amt", label: "Amount", currency: "EUR", symbol: "€", value: "19.50" })
+    assert money.contains("<span class=\"bui-prefix\" aria-hidden=\"true\">€</span>")
+    assert money.contains("inputmode=\"decimal\"")
+    assert money.contains("autocomplete=\"off\"")
+    assert money.contains("data-bui-currency=\"EUR\"")
+}
+
+test "primitives 12-16: Dialog, Tabs, Accordion, Menu, Toast" {
+    assert render_dialog(DialogProps { id: "d1", title: "Confirm", body_html: "<p>Body</p>", open: false }) == ""
+    let dlg = render_dialog(DialogProps { id: "d1", title: "Delete?", body_html: "<button>Confirm</button>", open: true, mobile_sheet: true })
+    assert dlg.contains("role=\"dialog\" aria-modal=\"true\" aria-labelledby=\"d1-title\" data-sheet=\"mobile\"")
+    assert dlg.contains("<h2 id=\"d1-title\" class=\"bui-dialog-title\">Delete?</h2>")
+    assert dlg.contains("data-bui-close aria-label=\"Close\">Close</button></div></div>")
+
+    let keys: Vec<str> = ["a", "c", "d"]
+    assert tab_after_key(keys.view_of(), "a", "ArrowLeft") == .Some("d")
+    assert tab_after_key(keys.view_of(), "d", "ArrowRight") == .Some("a")
+    assert tab_after_key(keys.view_of(), "c", "Home") == .Some("a")
+    assert tab_after_key(keys.view_of(), "a", "End") == .Some("d")
+    assert tab_after_key(keys.view_of(), "a", "x") == .None
+
+    let tabs_html = render_tabs(TabsProps {
+        id: "posts",
+        label: "Posts",
+        active_id: "b",
+        tabs: [
+            TabItem { id: "a", label: "Alpha", panel_html: "<p>One</p>" },
+            TabItem { id: "b", label: "Beta", panel_html: "<p>Two</p>", disabled: true },
+            TabItem { id: "c", label: "Gamma", panel_html: "<p>Three</p>" },
+        ],
+    })
+    assert tabs_html.contains("id=\"posts-tab-a\" class=\"bui-tab\" aria-controls=\"posts-panel-a\" aria-selected=\"true\" tabindex=\"0\"")
+    assert tabs_html.contains("id=\"posts-tab-b\" class=\"bui-tab\" aria-controls=\"posts-panel-b\" aria-selected=\"false\" tabindex=\"-1\" aria-disabled=\"true\"")
+    assert tabs_html.contains("id=\"posts-panel-a\" aria-labelledby=\"posts-tab-a\" class=\"bui-tabpanel\"><p>One</p></div>")
+    assert tabs_html.contains("id=\"posts-panel-b\" aria-labelledby=\"posts-tab-b\" class=\"bui-tabpanel\" hidden><p>Two</p></div>")
+
+    let acc_items: Vec<AccordionItem> = [
+        AccordionItem { id: "q1", title: "First?", body_html: "<p>Yes</p>", open: true },
+        AccordionItem { id: "q2", title: "Second?", body_html: "<p>No</p>", open: false },
+    ]
+    let acc = render_accordion("faq", acc_items.view_of())
+    assert acc.contains("aria-expanded=\"true\" aria-controls=\"faq-panel-q1\"")
+    assert acc.contains("aria-expanded=\"false\" aria-controls=\"faq-panel-q2\"")
+    assert acc.contains("id=\"faq-panel-q2\" class=\"bui-accordion-panel\" role=\"region\" aria-labelledby=\"faq-btn-q2\" hidden>")
+
+    let menu = render_menu(MenuProps {
+        id: "act",
+        trigger_label: "Actions",
+        open: true,
+        items: [
+            MenuItem { id: "edit", label: "Edit" },
+            MenuItem { separator: true },
+            MenuItem { id: "del", label: "Delete", danger: true, disabled: true },
+        ],
+    })
+    assert menu.contains("aria-haspopup=\"menu\" aria-expanded=\"true\"")
+    assert menu.contains("role=\"menu\"")
+    assert menu.contains("role=\"separator\"")
+    assert menu.contains("role=\"menuitem\"")
+    assert menu.contains("aria-disabled=\"true\"")
+
+    let empty_toasts: Vec<ToastItem> = []
+    assert render_toast_region(empty_toasts.view_of()) == "<div class=\"bui-toast-region\"><div role=\"alert\"></div><div role=\"status\"></div></div>"
+
+    let full: Vec<ToastItem> = [
+        ToastItem { id: "e1", message: "Fail", tone: .Danger },
+        ToastItem { id: "n1", message: "Saved", tone: .Success },
+        ToastItem { id: "n2", message: "Copied", tone: .Neutral },
+    ]
+    let after1 = add_toast(full.view_of(), ToastItem { id: "n3", message: "Done", tone: .Success })
+    assert after1.len() == MAX_TOASTS
+    assert after1[0u64].id == "e1"
+    assert after1[1u64].id == "n2"
+    assert after1[2u64].id == "n3"
+
+    let all_err: Vec<ToastItem> = [
+        ToastItem { id: "e1", message: "E1", tone: .Danger },
+        ToastItem { id: "e2", message: "E2", tone: .Danger },
+        ToastItem { id: "e3", message: "E3", tone: .Danger },
+    ]
+    let after2 = add_toast(all_err.view_of(), ToastItem { id: "e4", message: "E4", tone: .Danger })
+    assert after2[0u64].id == "e2"
+    assert after2[2u64].id == "e4"
+
+    let toast_html = render_toast_region(after1.view_of())
+    assert toast_html.contains("aria-label=\"Dismiss: Done\"")
+    assert toast_html.contains("<div role=\"alert\"><div class=\"bui-toast\" data-tone=\"danger\"")
+}
+
+test "primitives 17-19: DataTable, PlanPicker, ApprovalPanel" {
+    let table = render_data_table(DataTableProps {
+        caption: "Usage",
+        columns: [
+            TableColumn { key: "name", label: "Name", sort: .Asc },
+            TableColumn { key: "calls", label: "Calls", sort: .None, numeric: true },
+        ],
+        rows: [
+            TableRow { id: "r1", cells: ["API", ""] },
+        ],
+    })
+    assert table.contains("<caption>Usage</caption>")
+    assert table.contains("<th scope=\"col\" aria-sort=\"ascending\">Name</th>")
+    assert table.contains("<td data-align=\"numeric\">—</td>")
+
+    let picker = render_plan_picker(PlanPickerProps {
+        id: "plans",
+        legend: "Billing",
+        test_mode: true,
+        plans: [
+            PlanOption { id: "pro", name: "Pro", total: "$29/mo", equivalent: "$24/mo billed yearly", badge: "Popular", selected: true },
+        ],
+        terms: "Renews monthly.",
+    })
+    assert picker.contains("aria-describedby=\"plans-terms\"")
+    assert picker.contains("Test mode — no live charge")
+    assert picker.contains("<strong class=\"bui-price-total\">$29/mo</strong>")
+    assert picker.contains("<p id=\"plans-terms\" class=\"bui-plans-terms\">Renews monthly.</p>")
+
+    let ap_wait = render_approval_panel(ApprovalPanelProps {
+        id: "ap1",
+        title: "Refund $49",
+        status: .Waiting,
+        details: [KeyVal { label: "Amount", value: "$49.00" }, KeyVal { label: "Reason", value: "" }],
+        error: "Network timeout",
+        busy_action: "approve",
+    })
+    assert ap_wait.contains("aria-labelledby=\"ap1-title\"")
+    assert ap_wait.contains("<span role=\"status\">")
+    assert ap_wait.contains("<dl class=\"bui-approval-details\">")
+    assert ap_wait.contains("<dd>—</dd>")
+    assert ap_wait.contains("<p class=\"bui-error\" role=\"alert\">Network timeout</p>")
+    assert ap_wait.contains("id=\"ap1-approve\"")
+    assert ap_wait.contains("aria-busy=\"true\"")
+    assert ap_wait.contains("id=\"ap1-reject\"")
+    assert ap_wait.contains("aria-disabled=\"true\"")
+
+    let ap_done = render_approval_panel(ApprovalPanelProps {
+        id: "ap2",
+        title: "Refund $49",
+        status: .Approved,
+    })
+    assert ap_done.contains("Approved")
+    assert !ap_done.contains("bui-approval-actions")
+}
+
+test "edge cases: XSS injection across inputs, overlays, tables, plans, approvals" {
+    let url_ctrl = sanitize_url("java\nscript:alert(1)")
+    assert url_ctrl == "#"
+    assert sanitize_url("docs/page?time=12:30") == "docs/page?time=12:30"
+
+    let btn_no_id = render_button(ButtonProps { label: "Go", disabled_reason: "Fill form" })
+    assert btn_no_id.contains("aria-describedby=\"bui-btn-reason\"")
+    assert btn_no_id.contains("<span id=\"bui-btn-reason\" class=\"bui-hint\">Fill form</span>")
+
+    let card_sec = render_card(.Section, .Neutral, "", "<p>Raw</p>")
+    assert card_sec == "<section class=\"bui-card\" data-tone=\"neutral\"><p>Raw</p></section>"
+    let card_div = render_card(.Div, .Danger, "Err", "")
+    assert card_div == "<div class=\"bui-card\" data-tone=\"danger\"><h3 class=\"bui-card-title\">Err</h3></div>"
+
+    let al_warn = render_alert(.Warning, "", "Careful <x>")
+    assert al_warn.contains("role=\"alert\"")
+    assert al_warn.contains("&lt;x&gt;")
+    let al_ok = render_alert(.Success, "Done", "")
+    assert al_ok.contains("role=\"status\"")
+
+    let bad_type = render_text_input(FieldProps {
+        id: "x",
+        label: "L",
+        input_type: "evil\" onclick=\"x",
+        error: "Err only",
+        required: true,
+    })
+    assert bad_type.contains("type=\"text\"")
+    assert bad_type.contains("required")
+    assert bad_type.contains("aria-describedby=\"x-error\"")
+    assert !bad_type.contains("x-hint")
+
+    let personal = render_contact_field(ContactFieldProps { id: "pe", label: "Email", purpose: .PersonalEmail })
+    assert personal.contains("autocomplete=\"email\"")
+    let signin = render_contact_field(ContactFieldProps { id: "se", label: "Sign in", purpose: .SigninEmail })
+    assert signin.contains("autocomplete=\"username\"")
+
+    let code_clamp = render_code_input(CodeInputProps { id: "c", label: "OTP", value: "99999999999999", length: 20u64 })
+    assert code_clamp.contains("maxlength=\"12\"")
+    assert code_clamp.contains("value=\"999999999999\"")
+
+    let dlg_modal = render_dialog(DialogProps { id: "m", title: "<script>", body_html: "", open: true, mobile_sheet: false, close_label: "Dismiss" })
+    assert dlg_modal.contains("data-sheet=\"modal\"")
+    assert dlg_modal.contains("&lt;script&gt;")
+    assert dlg_modal.contains("aria-label=\"Dismiss\">Dismiss</button>")
+
+    let tabs_unknown = render_tabs(TabsProps {
+        id: "t",
+        label: "Nav",
+        active_id: "missing",
+        tabs: [
+            TabItem { id: "x", label: "X", panel_html: "1", disabled: true },
+            TabItem { id: "y", label: "Y", panel_html: "2" },
+        ],
+    })
+    assert tabs_unknown.contains("id=\"t-tab-y\" class=\"bui-tab\" aria-controls=\"t-panel-y\" aria-selected=\"true\" tabindex=\"0\"")
+
+    let empty_table = render_data_table(DataTableProps {
+        columns: [TableColumn { key: "k", label: "Col", sort: .Desc }],
+        rows: [],
+        empty_message: "Nothing <here>",
+    })
+    assert empty_table.contains("aria-sort=\"descending\"")
+    assert empty_table.contains("colspan=\"1\"")
+    assert empty_table.contains("Nothing &lt;here&gt;")
+
+    let live_picker = render_plan_picker(PlanPickerProps { id: "p", test_mode: false, plans: [] })
+    assert !live_picker.contains("Test mode")
+    assert live_picker.contains("data-test-mode=\"false\"")
+    assert live_picker.contains("Cancel anytime. No charge until confirmed.")
+
+    let ap_rej = render_approval_panel(ApprovalPanelProps { id: "r", title: "Deploy", status: .Rejected })
+    assert ap_rej.contains("data-status=\"rejected\"")
+    assert ap_rej.contains("Rejected")
+    assert !ap_rej.contains("bui-approval-actions")
 }

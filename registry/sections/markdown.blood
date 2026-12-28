@@ -1,0 +1,266 @@
+namespace {{NAMESPACE}}
+
+priv fn md_find_byte(raw: [u8], from: u64, target: u8) -> Option<u64> {
+    let i = from
+    while i < raw.len() {
+        if raw[i] == target {
+            return .Some(i)
+        }
+        i = i + 1u64
+    }
+    .None
+}
+
+priv fn md_find_pair(raw: [u8], from: u64, target: u8) -> Option<u64> {
+    let i = from
+    while i + 1u64 < raw.len() {
+        if raw[i] == target && raw[i + 1u64] == target {
+            return .Some(i)
+        }
+        i = i + 1u64
+    }
+    .None
+}
+
+priv fn md_try_inline_code(mut out: std.bytes.Bytes, s: str, raw: [u8], pos: u64) -> Option<u64> {
+    if raw[pos] != 96u8 {
+        return .None
+    }
+    match md_find_byte(raw, pos + 1u64, 96u8) {
+        .None => .None
+        .Some(end) => {
+            out.push_str("<code>")
+            out.push_str(escape_html(s[(pos + 1u64)..end].clone()))
+            out.push_str("</code>")
+            .Some(end + 1u64)
+        }
+    }
+}
+
+priv fn md_try_bold(mut out: std.bytes.Bytes, s: str, raw: [u8], pos: u64) -> Option<u64> {
+    if pos + 3u64 >= raw.len() || raw[pos] != 42u8 || raw[pos + 1u64] != 42u8 {
+        return .None
+    }
+    match md_find_pair(raw, pos + 2u64, 42u8) {
+        .None => .None
+        .Some(end) => {
+            out.push_str("<strong>")
+            out.push_str(escape_html(s[(pos + 2u64)..end].clone()))
+            out.push_str("</strong>")
+            .Some(end + 2u64)
+        }
+    }
+}
+
+priv fn md_try_link(mut out: std.bytes.Bytes, s: str, raw: [u8], pos: u64) -> Option<u64> {
+    if raw[pos] != 91u8 {
+        return .None
+    }
+    let close_br = match md_find_byte(raw, pos + 1u64, 93u8) {
+        .None => return .None
+        .Some(v) => v
+    }
+    if close_br + 2u64 >= raw.len() || raw[close_br + 1u64] != 40u8 {
+        return .None
+    }
+    let close_par = match md_find_byte(raw, close_br + 2u64, 41u8) {
+        .None => return .None
+        .Some(v) => v
+    }
+    let label = s[(pos + 1u64)..close_br].clone()
+    let href = sanitize_url(s[(close_br + 2u64)..close_par].clone())
+    out.push_str("<a href=\"")
+    out.push_str(escape_attr(href))
+    out.push_str("\">")
+    out.push_str(escape_html(label))
+    out.push_str("</a>")
+    .Some(close_par + 1u64)
+}
+
+priv fn md_push_escaped_byte(mut out: std.bytes.Bytes, b: u8) {
+    match b {
+        38u8 => out.push_str("&amp;")
+        60u8 => out.push_str("&lt;")
+        62u8 => out.push_str("&gt;")
+        34u8 => out.push_str("&quot;")
+        39u8 => out.push_str("&#39;")
+        _ => out.push_byte(b)
+    }
+}
+
+priv fn md_push_inline(mut out: std.bytes.Bytes, s: str) {
+    let raw: [u8] = s
+    let n = raw.len()
+    let i: u64 = 0u64
+    while i < n {
+        match md_try_inline_code(mut out, s, raw, i) {
+            .Some(next) => { i = next; continue }
+            .None => {}
+        }
+        match md_try_bold(mut out, s, raw, i) {
+            .Some(next) => { i = next; continue }
+            .None => {}
+        }
+        match md_try_link(mut out, s, raw, i) {
+            .Some(next) => { i = next; continue }
+            .None => {}
+        }
+        md_push_escaped_byte(mut out, raw[i])
+        i = i + 1u64
+    }
+}
+
+priv fn md_strip_cr(line: str) -> str {
+    let raw: [u8] = line
+    let n = raw.len()
+    if n > 0u64 && raw[n - 1u64] == 13u8 {
+        line[0u64..(n - 1u64)].clone()
+    } else {
+        line.clone()
+    }
+}
+
+priv fn md_split_lines(src: str) -> Vec<str> {
+    let raw: [u8] = src
+    let n = raw.len()
+    let lines: Vec<str> = []
+    let start: u64 = 0u64
+    let i: u64 = 0u64
+    while i < n {
+        if raw[i] == 10u8 {
+            lines.push(md_strip_cr(src[start..i].clone()))
+            start = i + 1u64
+        }
+        i = i + 1u64
+    }
+    if start <= n {
+        lines.push(md_strip_cr(src[start..n].clone()))
+    }
+    lines
+}
+
+priv fn md_heading_level(raw: [u8]) -> u64 {
+    let level: u64 = 0u64
+    while level < raw.len() && level < 4u64 && raw[level] == 35u8 {
+        level = level + 1u64
+    }
+    if level > 0u64 && level < raw.len() && raw[level] == 32u8 {
+        level
+    } else {
+        0u64
+    }
+}
+
+priv fn md_is_fence(raw: [u8]) -> bool {
+    raw.len() >= 3u64 && raw[0u64] == 96u8 && raw[1u64] == 96u8 && raw[2u64] == 96u8
+}
+
+priv fn md_is_list_item(raw: [u8]) -> bool {
+    raw.len() >= 2u64 && (raw[0u64] == 45u8 || raw[0u64] == 42u8) && raw[1u64] == 32u8
+}
+
+priv fn md_is_quote(raw: [u8]) -> bool {
+    raw.len() >= 2u64 && raw[0u64] == 62u8 && raw[1u64] == 32u8
+}
+
+priv fn md_push_code_open(mut out: std.bytes.Bytes, lang: str) {
+    let label = if lang.is_empty() { "code" } else { lang }
+    out.push_str("<div class=\"bui-code-block\"><div class=\"bui-code-header\"><span>")
+    out.push_str(escape_html(label))
+    out.push_str("</span></div><pre><code>")
+}
+
+priv fn md_push_heading(mut out: std.bytes.Bytes, level: u64, text: str) {
+    let tag = match level {
+        1u64 => "h1"
+        2u64 => "h2"
+        3u64 => "h3"
+        _ => "h4"
+    }
+    out.push_str("<")
+    out.push_str(tag)
+    out.push_str(">")
+    md_push_inline(mut out, text)
+    out.push_str("</")
+    out.push_str(tag)
+    out.push_str(">")
+}
+
+priv fn md_close_list(mut out: std.bytes.Bytes, in_list: bool) -> bool {
+    if in_list {
+        out.push_str("</ul>")
+    }
+    false
+}
+
+priv fn md_emit_block_line(mut out: std.bytes.Bytes, line: str, in_list: bool) -> bool {
+    let raw: [u8] = line
+    if raw.len() == 0u64 {
+        return md_close_list(mut out, in_list)
+    }
+    if line == "---" {
+        let next_list = md_close_list(mut out, in_list)
+        out.push_str("<hr/>")
+        return next_list
+    }
+    let h = md_heading_level(raw)
+    if h > 0u64 {
+        let next_list = md_close_list(mut out, in_list)
+        md_push_heading(mut out, h, line[(h + 1u64)..raw.len()].clone())
+        return next_list
+    }
+    if md_is_list_item(raw) {
+        if !in_list {
+            out.push_str("<ul>")
+        }
+        out.push_str("<li>")
+        md_push_inline(mut out, line[2u64..raw.len()].clone())
+        out.push_str("</li>")
+        return true
+    }
+    let next_list = md_close_list(mut out, in_list)
+    if md_is_quote(raw) {
+        out.push_str("<blockquote><p>")
+        md_push_inline(mut out, line[2u64..raw.len()].clone())
+        out.push_str("</p></blockquote>")
+        return next_list
+    }
+    out.push_str("<p>")
+    md_push_inline(mut out, line)
+    out.push_str("</p>")
+    next_list
+}
+
+/// Renders safe Markdown (headings, fenced code blocks, lists, quotes, rules, inline code, bold, and sanitized links) to HTML with zero raw-HTML passthrough.
+pub fn render_markdown(src: str) -> str {
+    let lines = md_split_lines(src)
+    let out = std.bytes.Bytes.with_capacity(src.len() + 256u64)
+    let in_code = false
+    let in_list = false
+    let i: u64 = 0u64
+    while i < lines.len() {
+        let line = lines[i]
+        let raw: [u8] = line
+        if md_is_fence(raw) {
+            if in_code {
+                out.push_str("</code></pre></div>")
+                in_code = false
+            } else {
+                in_list = md_close_list(mut out, in_list)
+                md_push_code_open(mut out, line[3u64..raw.len()].clone())
+                in_code = true
+            }
+        } else if in_code {
+            out.push_str(escape_html(line))
+            out.push_str("\n")
+        } else {
+            in_list = md_emit_block_line(mut out, line, in_list)
+        }
+        i = i + 1u64
+    }
+    if in_code {
+        out.push_str("</code></pre></div>")
+    }
+    let _closed = md_close_list(mut out, in_list)
+    bui_bytes_to_str(move out)
+}

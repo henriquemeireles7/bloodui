@@ -1,0 +1,436 @@
+namespace bloodui.cli
+
+/// Complete rendered static site bundle produced by `bloodui preview`.
+@derive(Eq, Show)
+pub struct PreviewSite {
+    pub index_html: str
+    pub components_html: str
+    pub docs_html: str
+    pub changelog_html: str
+    pub sitemap_xml: str
+    pub robots_txt: str
+    pub llms_txt: str
+}
+
+priv fn site_navbar(active_path: str, dark_mode: bool) -> str {
+    bloodui.site.render_navbar(bloodui.site.NavbarProps {
+        id: "bloodui-nav",
+        brand: "bloodui",
+        brand_href: "/",
+        links: [
+            bloodui.site.NavLink { label: "Home", href: "/", active: active_path == "/" },
+            bloodui.site.NavLink { label: "Components", href: "/components", active: active_path == "/components" },
+            bloodui.site.NavLink { label: "Docs", href: "/docs", active: active_path == "/docs" },
+            bloodui.site.NavLink { label: "Changelog", href: "/changelog", active: active_path == "/changelog" },
+        ],
+        cta_label: "Quickstart",
+        cta_href: "/docs",
+        show_theme_toggle: true,
+        dark_mode: dark_mode,
+    })
+}
+
+priv fn site_footer() -> str {
+    bloodui.site.render_legal_footer(bloodui.site.LegalFooterProps {
+        brand: "bloodui",
+        tagline: "Pure Blood headless UI primitives, WCAG 2.2 AA themes, and Website/Docs Kit.",
+        copyright: "MIT Licensed · bloodui v0.1.0",
+        columns: [
+            bloodui.site.FooterColumn {
+                heading: "Explore",
+                links: [
+                    bloodui.site.NavLink { label: "Components", href: "/components" },
+                    bloodui.site.NavLink { label: "Documentation", href: "/docs" },
+                    bloodui.site.NavLink { label: "Changelog", href: "/changelog" },
+                ],
+            },
+            bloodui.site.FooterColumn {
+                heading: "Discovery",
+                links: [
+                    bloodui.site.NavLink { label: "sitemap.xml", href: "/sitemap.xml" },
+                    bloodui.site.NavLink { label: "robots.txt", href: "/robots.txt" },
+                    bloodui.site.NavLink { label: "llms.txt", href: "/llms.txt" },
+                ],
+            },
+        ],
+        privacy_href: "/docs#privacy",
+        terms_href: "/docs#terms",
+        license_label: "MIT License",
+        license_href: "/docs#license",
+    })
+}
+
+priv fn build_home_body() -> str {
+    let preview_card = bloodui.core.render_card(
+        .Article,
+        .Neutral,
+        "Zero-dependency HTML in pure Blood",
+        bloodui.site.render_code_block(
+            "blood",
+            "let html = bloodui.core.render_button(bloodui.core.ButtonProps {\n    id: \"deploy\",\n    label: \"Ship release\",\n    variant: .Primary,\n    busy_lock: true,\n})",
+        ),
+    )
+    let hero = bloodui.site.render_hero(bloodui.site.HeroProps {
+        eyebrow: "Blood 0.0.23 · caps: [] · MIT",
+        title: "Accessible HTML interfaces without a JavaScript build step.",
+        subtitle: "19 headless ARIA primitives, 3 WCAG 2.2 AA verified light/dark themes, and a Website/Blog/Docs Kit you can import as a package or copy directly into your repo.",
+        primary_cta_label: "Explore 19 components",
+        primary_cta_href: "/components",
+        secondary_cta_label: "Read Mode A & B docs",
+        secondary_cta_href: "/docs",
+        preview_html: preview_card,
+    })
+    let benchmarks = bloodui.site.render_benchmark_strip([
+        bloodui.site.BenchmarkMetric { label: "Headless primitives", value: .Some("19"), delta: "caps: []", note: "Zero runtime I/O" },
+        bloodui.site.BenchmarkMetric { label: "Progressive JS", value: .Some("< 3 KB"), delta: "no bundler", note: "Tabs, dialog, theme, copy" },
+        bloodui.site.BenchmarkMetric { label: "Theme contrast", value: .Some(">= 4.5:1"), delta: "WCAG 2.2 AA", note: "Light + dark parity" },
+        bloodui.site.BenchmarkMetric { label: "Unmeasured prod p99", value: .None, delta: "unknown != 0", note: "Measured via bloodui bench" },
+    ])
+    let features = bloodui.site.render_feature_split(bloodui.site.FeatureSplitProps {
+        heading: "Built for craft, safety, and ownership",
+        subheading: "Every component ships with accessible defaults and zero hidden network calls.",
+        items: [
+            bloodui.site.FeatureItem {
+                eyebrow: "bloodui.core",
+                title: "Accessible contracts baked into types",
+                description: "Buttons stay focusable with aria-disabled, forms wire aria-describedby automatically, and empty data cells render an honest em dash instead of zero.",
+                bullets: [
+                    "Zero-copy fast path for clean HTML strings",
+                    "Safe URL sanitizer blocking javascript: and data: payloads",
+                    "44px minimum touch targets on mobile controls",
+                ],
+                visual_html: bloodui.core.render_approval_panel(bloodui.core.ApprovalPanelProps {
+                    id: "home-approval",
+                    title: "Promote v0.1.0 to production",
+                    summary: "Verify WCAG AA contrast and zero-cap isolation before release.",
+                    status: .Waiting,
+                    details: [
+                        bloodui.core.KeyVal { label: "Libraries", value: "core, themes, site (caps: [])" },
+                        bloodui.core.KeyVal { label: "Live telemetry", value: "" },
+                    ],
+                }),
+            },
+            bloodui.site.FeatureItem {
+                eyebrow: "Dual Distribution",
+                title: "Import via .Git or copy with bloodui add",
+                description: "Keep libraries pinned in package.blood for automatic updates, or copy standalone .blood files directly into your own namespace for full customization.",
+                bullets: [
+                    "Mode A: Dep { name: \"bloodui.site\", source: .Git { ..., path: \"packages/site\" }, caps: [] }",
+                    "Mode B: bloodui add button dialog pricing-grid --namespace my_app",
+                    "Deterministic transitive dependency resolution",
+                ],
+                visual_html: bloodui.site.render_code_block(
+                    "bash",
+                    "bloodui init --out ./src/ui --namespace my_app\nbloodui add button dialog pricing-grid",
+                ),
+            },
+        ],
+    })
+    let pricing = bloodui.site.render_pricing_grid(bloodui.site.PricingGridProps {
+        heading: "Pricing layout with test-mode lock",
+        subheading: "Pricing components default to test_mode: true so accidental live charges are impossible during prototyping.",
+        tiers: [
+            bloodui.site.PricingTier {
+                id: "oss",
+                name: "Open Source",
+                price_total: "$0",
+                price_equiv: "MIT License forever",
+                summary: "All 19 primitives, 3 themes, site kit, and CLI.",
+                features: ["Mode A (.Git packages)", "Mode B (shadcn-style copy)", "Zero telemetry"],
+                cta_label: "Use MIT package",
+                cta_href: "/docs",
+            },
+            bloodui.site.PricingTier {
+                id: "team",
+                name: "Team Preview",
+                price_total: "$49 / mo",
+                price_equiv: "Example paid tier (locked)",
+                summary: "Demonstrates highlighted tier styling and terms disclosure.",
+                features: ["Custom brand tokens", "Automated AA verification", "Static preview server"],
+                cta_label: "Preview checkout",
+                cta_href: "/components",
+                highlighted: true,
+                badge: "Example",
+            },
+        ],
+        terms: "Test mode is enabled by default. No live payment processor is connected.",
+        test_mode: true,
+    })
+    let faq = bloodui.site.render_faq(
+        "home-faq",
+        "Frequently asked questions",
+        [
+            bloodui.site.FaqItem {
+                id: "caps",
+                question: "Do bloodui.core, bloodui.themes, or bloodui.site require OS capabilities?",
+                answer: "No. All three library packages declare caps: [] and have zero std.sys imports.",
+                open: true,
+            },
+            bloodui.site.FaqItem {
+                id: "modes",
+                question: "Should I pick Mode A (.Git dependency) or Mode B (bloodui add)?",
+                answer: "Use Mode A when you want upstream updates with zero copied files. Use Mode B when you want to own and edit component source directly in your repo.",
+            },
+        ],
+    )
+    let waitlist = bloodui.site.render_waitlist_block(bloodui.site.WaitlistProps {
+        id: "release-updates",
+        heading: "Get release notes",
+        description: "Low-volume updates when new primitives or WCAG theme presets ship.",
+        action: "/waitlist",
+        submit_label: "Subscribe",
+        privacy_note: "Preview form only. No messages are sent.",
+    })
+    "${hero}\n${benchmarks}\n${features}\n${pricing}\n${faq}\n${waitlist}"
+}
+
+priv fn build_controls_showcase() -> str {
+    let buttons = "${bloodui.core.render_button(bloodui.core.ButtonProps { id: "btn-pri", label: "Primary", variant: .Primary, busy_lock: true })} ${bloodui.core.render_button(bloodui.core.ButtonProps { id: "btn-sec", label: "Secondary", variant: .Secondary })} ${bloodui.core.render_button(bloodui.core.ButtonProps { id: "btn-ghost", label: "Ghost", variant: .Ghost })} ${bloodui.core.render_button(bloodui.core.ButtonProps { id: "btn-danger", label: "Delete", variant: .Danger })} ${bloodui.core.render_button(bloodui.core.ButtonProps { id: "btn-busy", label: "Saving...", variant: .Primary, busy: true })} ${bloodui.core.render_button(bloodui.core.ButtonProps { id: "btn-off", label: "Publish", variant: .Primary, disabled_reason: "Complete contrast check first" })}"
+    let badges = "${bloodui.core.render_badge("Neutral", .Neutral)} ${bloodui.core.render_badge("Accent", .Accent)} ${bloodui.core.render_badge("Success", .Success)} ${bloodui.core.render_badge("Warning", .Warning)} ${bloodui.core.render_badge("Danger", .Danger)}"
+    let avatars = "${bloodui.core.render_avatar("Ada Lovelace", "", false)} ${bloodui.core.render_avatar("Grace Hopper", "", true)}"
+    let alerts = "${bloodui.core.render_alert(.Info, "Heads up", "Role status for non-blocking updates.")}\n${bloodui.core.render_alert(.Success, "Contrast passed", "All 16 semantic color pairs exceed 4.5:1.")}\n${bloodui.core.render_alert(.Warning, "Test mode", "Checkout buttons stay locked by default.")}\n${bloodui.core.render_alert(.Danger, "Action blocked", "Unsafe javascript: URLs are stripped.")}"
+    let empty = bloodui.core.render_empty_state(bloodui.core.EmptyStateProps {
+        kind: .Empty,
+        heading_level: .H3,
+        title: "No custom presets saved",
+        description: "Start from Paper, Obsidian, or Forest and verify contrast in one call.",
+        action_html: bloodui.core.render_button(bloodui.core.ButtonProps { id: "empty-cta", label: "Create preset", variant: .Primary }),
+    })
+    let c1 = bloodui.core.render_card(.Section, .Neutral, "Buttons, Badges & Avatars", "<div class=\"bui-stack\"><div>${buttons}</div><div>${badges}</div><div>${avatars}</div></div>")
+    let c2 = bloodui.core.render_card(.Section, .Neutral, "Alerts & Empty State", "<div class=\"bui-stack\">${alerts}\n${empty}</div>")
+    "${c1}\n${c2}"
+}
+
+priv fn build_inputs_showcase() -> str {
+    let text_in = bloodui.core.render_text_input(bloodui.core.FieldProps {
+        id: "proj-name",
+        label: "Project name",
+        placeholder: "acme-docs",
+        hint: "Lowercase letters, numbers, and hyphens.",
+        required: true,
+    })
+    let area = bloodui.core.render_textarea(bloodui.core.FieldProps {
+        id: "proj-desc",
+        label: "Summary",
+        value: "Pure Blood server-rendered documentation portal.",
+        rows: 3u64,
+    })
+    let sel = bloodui.core.render_select(bloodui.core.SelectProps {
+        id: "proj-preset",
+        label: "Theme preset",
+        selected: "paper",
+        options: [
+            bloodui.core.SelectOption { value: "paper", label: "Paper (Editorial)" },
+            bloodui.core.SelectOption { value: "obsidian", label: "Obsidian (Dark-first)" },
+            bloodui.core.SelectOption { value: "forest", label: "Forest (Natural)" },
+        ],
+    })
+    let contact = bloodui.core.render_contact_field(bloodui.core.ContactFieldProps {
+        id: "owner-email",
+        label: "Maintainer email",
+        placeholder: "team@example.com",
+        purpose: .SigninEmail,
+        hint: "Locks spellcheck=false and autocapitalize=none.",
+    })
+    let otp = bloodui.core.render_code_input(bloodui.core.CodeInputProps {
+        id: "otp-code",
+        label: "Verification code",
+        value: "482-910",
+        length: 6u64,
+        hint: "Cleans non-digits while keeping numeric keypad.",
+    })
+    let money = bloodui.core.render_money_input(bloodui.core.MoneyInputProps {
+        id: "budget-usd",
+        label: "Monthly limit",
+        value: "120.00",
+        currency: "USD",
+        symbol: "$",
+        hint: "Unknown balance renders ${bloodui.core.format_money_cents(.None, "$", "")}, known renders ${bloodui.core.format_money_cents(.Some(12000i64), "$", "")}.",
+    })
+    bloodui.core.render_card(.Section, .Neutral, "Form Inputs & Semantic Fields", "<div class=\"bui-stack\">${text_in}\n${area}\n${sel}\n${contact}\n${otp}\n${money}</div>")
+}
+
+priv fn build_overlays_and_commerce_showcase() -> str {
+    let tabs = bloodui.core.render_tabs(bloodui.core.TabsProps {
+        id: "demo-tabs",
+        label: "Distribution modes",
+        active_id: "mode-a",
+        tabs: [
+            bloodui.core.TabItem { id: "mode-a", label: "Mode A (.Git)", panel_html: "<p>Import bloodui.site directly in package.blood with caps: [].</p>" },
+            bloodui.core.TabItem { id: "mode-b", label: "Mode B (CLI copy)", panel_html: "<p>Copy only the components you need with bloodui add.</p>" },
+        ],
+    })
+    let acc = bloodui.core.render_accordion("demo-acc", [
+        bloodui.core.AccordionItem { id: "a1", title: "Keyboard navigation", body_html: "<p>Arrow keys, Home, and End cycle tabs without breaking focus.</p>", open: true },
+        bloodui.core.AccordionItem { id: "a2", title: "Reduced motion", body_html: "<p>Transitions collapse automatically under prefers-reduced-motion.</p>" },
+    ])
+    let menu = bloodui.core.render_menu(bloodui.core.MenuProps {
+        id: "demo-menu",
+        trigger_label: "Component actions",
+        open: true,
+        items: [
+            bloodui.core.MenuItem { id: "copy", label: "Copy template" },
+            bloodui.core.MenuItem { separator: true },
+            bloodui.core.MenuItem { id: "rm", label: "Reset overrides", danger: true },
+        ],
+    })
+    let toasts = bloodui.core.render_toast_region([
+        bloodui.core.ToastItem { id: "t-ok", message: "Theme tokens verified against WCAG 2.2 AA.", tone: .Success },
+        bloodui.core.ToastItem { id: "t-err", message: "Critical alerts are protected during eviction.", tone: .Danger },
+    ])
+    let table = bloodui.core.render_data_table(bloodui.core.DataTableProps {
+        caption: "Package capability audit",
+        columns: [
+            bloodui.core.TableColumn { key: "pkg", label: "Package", sort: .Asc },
+            bloodui.core.TableColumn { key: "caps", label: "Capabilities" },
+            bloodui.core.TableColumn { key: "latency", label: "Prod p99", numeric: true },
+        ],
+        rows: [
+            bloodui.core.TableRow { id: "r1", cells: ["bloodui.core", "caps: []", ""] },
+            bloodui.core.TableRow { id: "r2", cells: ["bloodui.themes", "caps: []", ""] },
+            bloodui.core.TableRow { id: "r3", cells: ["bloodui.site", "caps: []", ""] },
+        ],
+    })
+    let picker = bloodui.core.render_plan_picker(bloodui.core.PlanPickerProps {
+        id: "demo-plans",
+        legend: "Select preview tier",
+        plans: [
+            bloodui.core.PlanOption { id: "starter", name: "Starter", total: "$0 / mo", selected: true },
+            bloodui.core.PlanOption { id: "pro", name: "Pro", total: "$29 / mo", equivalent: "Billed monthly", badge: "Popular" },
+        ],
+        test_mode: true,
+    })
+    let approval = bloodui.core.render_approval_panel(bloodui.core.ApprovalPanelProps {
+        id: "demo-approval",
+        title: "Publish registry manifest",
+        summary: "31 self-contained templates verified.",
+        status: .Approved,
+        details: [bloodui.core.KeyVal { label: "Items", value: "31" }],
+    })
+    let dialog_demo = bloodui.core.render_dialog(bloodui.core.DialogProps {
+        id: "demo-dialog",
+        title: "Accessible dialog contract",
+        body_html: "<p>Renders with role=dialog, aria-modal=true, and the named Close button last in DOM order.</p>",
+        open: true,
+        mobile_sheet: true,
+    })
+    let c3 = bloodui.core.render_card(.Section, .Neutral, "Overlays: Tabs, Accordion, Menu, Toasts & Dialog", "<div class=\"bui-stack\">${tabs}\n${acc}\n${menu}\n<div class=\"bui-dialog-preview\">${dialog_demo}</div>\n${toasts}</div>")
+    let c4 = bloodui.core.render_card(.Section, .Neutral, "Data Table, Plan Picker & Approval Panel", "<div class=\"bui-stack\">${table}\n${picker}\n${approval}</div>")
+    "${c3}\n${c4}"
+}
+
+priv fn build_components_body() -> str {
+    let intro = "<section class=\"bui-section bui-container\"><h1>All 19 bloodui.core primitives</h1><p class=\"bui-muted\">Every control below is rendered directly from pure Blood with caps: [] and verified WCAG 2.2 AA tokens.</p></section>"
+    let controls = build_controls_showcase()
+    let inputs = build_inputs_showcase()
+    let overlays = build_overlays_and_commerce_showcase()
+    "${intro}\n<section class=\"bui-section bui-container bui-stack\">${controls}\n${inputs}\n${overlays}</section>"
+}
+
+priv fn build_docs_body() -> str {
+    let md = "## Architecture\n\n**bloodui** splits cleanly into three zero-capability library packages (`bloodui.core`, `bloodui.themes`, `bloodui.site`) plus the optional `bloodui` CLI.\n\n- Zero Node, React, or external CSS bundlers\n- Strict `caps: []` guarantees on all library packages\n- Light/dark token parity verified against WCAG 2.2 AA (`>= 4.5:1`)\n\n## Mode A — Native Blood `.Git` Package Dependency\n\nImport `bloodui.site` directly in `package.blood` with zero capability grants:\n\n```blood\nPackage {\n    name: \"my_app\"\n    version: \"0.1.0\"\n    caps: []\n    deps: [\n        Dep {\n            name: \"bloodui.site\"\n            source: .Git { url: \"https://github.com/henriquemeireles7/bloodui\", tag: \"v0.1.0\", path: \"packages/site\" }\n            caps: []\n        }\n    ]\n}\n```\n\n## Mode B — Selective Copy (`bloodui add`)\n\nWant full source ownership with zero dependencies? Copy only the components you need into your own namespace:\n\n```bash\nbloodui list\nbloodui init --out ./src/ui --namespace my_app --preset paper\nbloodui add button dialog pricing-grid --out ./src/ui --namespace my_app\n```\n\nOnly the requested components and their minimal transitive dependencies are written to `./src/ui`."
+    let rendered = bloodui.site.render_markdown(md)
+    bloodui.site.render_docs_shell(bloodui.site.DocsShellProps {
+        title: "Documentation",
+        subtitle: "Dual distribution, accessibility contracts, and WCAG 2.2 AA theme tokens.",
+        groups: [
+            bloodui.site.DocsNavGroup {
+                title: "Getting Started",
+                links: [
+                    bloodui.site.DocsNavLink { label: "Overview & Install", href: "/docs", active: true },
+                    bloodui.site.DocsNavLink { label: "19 Primitives", href: "/components" },
+                    bloodui.site.DocsNavLink { label: "Release Changelog", href: "/changelog" },
+                ],
+            },
+        ],
+        content_html: rendered,
+        prev: .Some(bloodui.site.DocsNavLink { label: "Components", href: "/components" }),
+        next: .Some(bloodui.site.DocsNavLink { label: "Changelog", href: "/changelog" }),
+    })
+}
+
+priv fn build_changelog_body() -> str {
+    let entries: Vec<bloodui.site.PostEntry> = [
+        bloodui.site.PostEntry {
+            slug: "v0-1-0",
+            title: "bloodui v0.1.0 — Headless Core, WCAG 2.2 AA Themes, Site Kit & CLI",
+            date: "2026-12-28",
+            version_tag: "v0.1.0",
+            summary: "Initial release with 19 accessible primitives, 3 verified starter themes, Website/Docs Kit, and 31-item shadcn-style registry.",
+            tags: ["core", "themes", "site", "cli"],
+            body_html: "<ul><li>Shipped <code>bloodui.core</code>, <code>bloodui.themes</code>, and <code>bloodui.site</code> with strict <code>caps: []</code>.</li><li>Added <code>bloodui list</code>, <code>init</code>, <code>add</code>, <code>preview</code>, and <code>bench</code>.</li></ul>",
+        },
+    ]
+    let blog = bloodui.site.render_blog_post(bloodui.site.PostEntry {
+        slug: "zero-cap-ui",
+        title: "Why UI libraries should declare caps: []",
+        date: "2026-12-28",
+        version_tag: "Engineering Note",
+        summary: "Keeping rendering pure makes XSS audits, benchmarking, and static site generation deterministic.",
+        tags: ["architecture", "security"],
+        body_html: "<p>When a UI library cannot touch the filesystem, environment, or network, every component becomes a deterministic pure function from typed props to escaped HTML.</p>",
+    })
+    "${bloodui.site.render_changelog_list("Changelog", entries.view_of())}\n${blog}"
+}
+
+priv fn wrap_page(
+    title: str,
+    description: str,
+    canonical_path: str,
+    preset: bloodui.themes.ThemePresetId,
+    mode: bloodui.themes.ThemeMode,
+    body_html: str,
+) -> str {
+    let dark = match mode {
+        .Dark => true
+        .Light => false
+    }
+    let meta = bloodui.site.SiteMeta {
+        site_name: "bloodui",
+        base_url: "https://bloodui.dev",
+        title: title.clone(),
+        description: description.clone(),
+        canonical_path: canonical_path.clone(),
+        preset: preset,
+        default_mode: mode,
+    }
+    bloodui.site.render_page_shell(meta, site_navbar(canonical_path, dark), body_html, site_footer())
+}
+
+/// Builds all 7 preview site artifacts for a given preset and color mode.
+pub fn build_preview_site(preset: bloodui.themes.ThemePresetId, mode: bloodui.themes.ThemeMode) -> PreviewSite {
+    let index_html = wrap_page("Home", "Pure Blood headless UI primitives, WCAG 2.2 AA themes, and Website/Docs Kit.", "/", preset, mode, build_home_body())
+    let components_html = wrap_page("Components", "Interactive showcase of all 19 accessible bloodui.core primitives.", "/components", preset, mode, build_components_body())
+    let docs_html = wrap_page("Docs", "Mode A (.Git package) and Mode B (bloodui add) installation guides.", "/docs", preset, mode, build_docs_body())
+    let changelog_html = wrap_page("Changelog", "Release history and architecture notes for bloodui.", "/changelog", preset, mode, build_changelog_body())
+    let sitemap_xml = bloodui.site.render_sitemap_xml([
+        bloodui.site.SitemapEntry { loc: "https://bloodui.dev/", lastmod: "2026-12-28", priority: "1.0" },
+        bloodui.site.SitemapEntry { loc: "https://bloodui.dev/components", lastmod: "2026-12-28", priority: "0.9" },
+        bloodui.site.SitemapEntry { loc: "https://bloodui.dev/docs", lastmod: "2026-12-28", priority: "0.9" },
+        bloodui.site.SitemapEntry { loc: "https://bloodui.dev/changelog", lastmod: "2026-12-28", priority: "0.7" },
+    ])
+    let robots_txt = bloodui.site.render_robots_txt(bloodui.site.RobotsConfig {
+        user_agent: "*",
+        allow_paths: ["/"],
+        sitemap_url: "https://bloodui.dev/sitemap.xml",
+    })
+    let llms_txt = bloodui.site.render_llms_txt(bloodui.site.LlmsTxtConfig {
+        project_name: "bloodui",
+        tagline: "Headless & styled Blood UI primitives, WCAG 2.2 AA themes, and Website/Docs Kit.",
+        overview: "MIT-licensed pure Blood UI stack with caps: [] libraries and dual distribution (Mode A .Git packages + Mode B bloodui add selective copy).",
+        links: [
+            bloodui.site.LlmsDocLink { title: "Components", url: "https://bloodui.dev/components", summary: "All 19 accessible bloodui.core primitives" },
+            bloodui.site.LlmsDocLink { title: "Docs", url: "https://bloodui.dev/docs", summary: "Mode A and Mode B installation and theming" },
+            bloodui.site.LlmsDocLink { title: "Changelog", url: "https://bloodui.dev/changelog", summary: "v0.1.0 release notes" },
+        ],
+    })
+    PreviewSite {
+        index_html: index_html,
+        components_html: components_html,
+        docs_html: docs_html,
+        changelog_html: changelog_html,
+        sitemap_xml: sitemap_xml,
+        robots_txt: robots_txt,
+        llms_txt: llms_txt,
+    }
+}

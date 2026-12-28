@@ -1,0 +1,247 @@
+namespace bloodui.cli
+
+/// JSON summary printed by `bloodui preview --out <dir>`.
+@derive(std.Json, Eq, Show)
+pub struct PreviewWriteReport {
+    pub out_dir: str
+    pub preset: str
+    pub theme: str
+    pub files: Vec<str>
+}
+
+/// Pure HTTP response structure returned by `route_preview_request`.
+@derive(Eq, Show)
+pub struct PreviewHttpResponse {
+    pub status_code: u16
+    pub reason: str
+    pub content_type: str
+    pub body: str
+}
+
+/// Extracts the request target path (without query string) from a raw HTTP/1.x request line.
+pub fn parse_http_target(raw_req: str) -> str {
+    let raw: [u8] = raw_req
+    let n = raw.len()
+    let sp1: u64 = 0u64
+    while sp1 < n && raw[sp1] != 32u8 {
+        sp1 = sp1 + 1u64
+    }
+    if sp1 >= n {
+        return "/"
+    }
+    let start = sp1 + 1u64
+    let end = start
+    while end < n && raw[end] != 32u8 && raw[end] != 63u8 && raw[end] != 13u8 && raw[end] != 10u8 {
+        end = end + 1u64
+    }
+    if end <= start {
+        return "/"
+    }
+    raw_req[start..end].clone()
+}
+
+/// Routes a clean HTTP path to the matching page or asset in `site`.
+pub fn route_preview_request(site: PreviewSite, path: str) -> PreviewHttpResponse {
+    match path {
+        "/" | "/index.html" => PreviewHttpResponse { status_code: 200u16, reason: "OK", content_type: "text/html; charset=utf-8", body: site.index_html.clone() }
+        "/components" | "/components.html" => PreviewHttpResponse { status_code: 200u16, reason: "OK", content_type: "text/html; charset=utf-8", body: site.components_html.clone() }
+        "/docs" | "/docs.html" => PreviewHttpResponse { status_code: 200u16, reason: "OK", content_type: "text/html; charset=utf-8", body: site.docs_html.clone() }
+        "/changelog" | "/changelog.html" => PreviewHttpResponse { status_code: 200u16, reason: "OK", content_type: "text/html; charset=utf-8", body: site.changelog_html.clone() }
+        "/sitemap.xml" => PreviewHttpResponse { status_code: 200u16, reason: "OK", content_type: "application/xml; charset=utf-8", body: site.sitemap_xml.clone() }
+        "/robots.txt" => PreviewHttpResponse { status_code: 200u16, reason: "OK", content_type: "text/plain; charset=utf-8", body: site.robots_txt.clone() }
+        "/llms.txt" => PreviewHttpResponse { status_code: 200u16, reason: "OK", content_type: "text/plain; charset=utf-8", body: site.llms_txt.clone() }
+        _ => PreviewHttpResponse { status_code: 404u16, reason: "Not Found", content_type: "text/plain; charset=utf-8", body: "404 Not Found\n" }
+    }
+}
+
+/// Formats an HTTP/1.1 response header block for `resp`.
+pub fn format_http_header(resp: PreviewHttpResponse) -> std.bytes.Bytes {
+    let hdr = std.bytes.Bytes.with_capacity(192u64)
+    hdr.push_str("HTTP/1.1 ")
+    hdr.push_u64(resp.status_code.to_u64())
+    hdr.push_str(" ")
+    hdr.push_str(resp.reason)
+    hdr.push_str("\r\nContent-Type: ")
+    hdr.push_str(resp.content_type)
+    hdr.push_str("\r\nContent-Length: ")
+    hdr.push_u64(resp.body.len())
+    hdr.push_str("\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n")
+    hdr
+}
+
+priv fn write_one_preview(out_dir: str, name: str, content: str, mut written: Vec<str>) -> Result<(), str> needs { std.sys.Fs } {
+    let dest = std.path.join(out_dir, name)
+    try {
+        std.sys.write_text(dest, content)?
+    } catch {
+        std.sys.IoError { .. } => { return .Err("failed to write '${dest}'") }
+    }
+    written.push(name.clone())
+    .Ok(())
+}
+
+/// Writes all 7 rendered preview files into `out_dir`.
+pub fn write_preview_site(
+    out_dir: str,
+    preset_name: str,
+    theme_name: str,
+    site: PreviewSite,
+) -> Result<PreviewWriteReport, str> needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.make_dir_all(out_dir)?
+    } catch {
+        std.sys.IoError { .. } => { return .Err("failed to create '${out_dir}'") }
+    }
+    let files: Vec<str> = []
+    let entries: Vec<(str, str)> = [
+        ("index.html", site.index_html.clone()),
+        ("components.html", site.components_html.clone()),
+        ("docs.html", site.docs_html.clone()),
+        ("changelog.html", site.changelog_html.clone()),
+        ("sitemap.xml", site.sitemap_xml.clone()),
+        ("robots.txt", site.robots_txt.clone()),
+        ("llms.txt", site.llms_txt.clone()),
+    ]
+    let i: u64 = 0u64
+    while i < entries.len() {
+        match write_one_preview(out_dir, entries[i].0, entries[i].1, mut files) {
+            .Err(e) => { return .Err(e) }
+            .Ok(_) => {}
+        }
+        i = i + 1u64
+    }
+    .Ok(PreviewWriteReport {
+        out_dir: out_dir.clone(),
+        preset: preset_name.clone(),
+        theme: theme_name.clone(),
+        files: files,
+    })
+}
+
+priv fn handle_preview_conn(move conn: std.os.Fd, site: PreviewSite) needs { std.sys.Net } {
+    defer std.sys.Net.close_quiet(move conn)
+    let buf = std.bytes.Bytes.with_capacity(4096u64)
+    let _ = try std.sys.Net.recv_upto(conn, mut buf, 16_384u64)
+    let req_str = cli_bytes_to_str(move buf)
+    let target = parse_http_target(req_str)
+    let resp = route_preview_request(site, target)
+    let hdr = format_http_header(resp)
+    let body_bs = std.bytes.of_str(resp.body)
+    let _ = try std.sys.Net.send_vectored2(conn, hdr.view_of(), body_bs)
+    let _ = try std.sys.Net.shutdown_write(conn)
+}
+
+/// Binds `127.0.0.1:<port>` and serves preview routes cleanly. When `max_requests > 0`, stops after serving that many requests.
+pub fn serve_preview_loopback(port: u16, site: PreviewSite, max_requests: u64) -> Result<u16, str> needs { std.sys.Net } {
+    let listener = try {
+        std.sys.Net.listen(
+            std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr { addr: 0x7f00_0001u32 }, port: port },
+            std.sys.ListenOptions {},
+        )?
+    } catch {
+        std.sys.IoError { .. } => { return .Err("failed to bind 127.0.0.1:${port}") }
+    }
+    defer std.sys.Net.close_quiet(move listener)
+    let bound_port = try { std.sys.Net.local_port(listener)? } catch { std.sys.IoError { .. } => port }
+    let served: u64 = 0u64
+    while max_requests == 0u64 || served < max_requests {
+        let accepted: Option<std.os.Fd> = try {
+            .Some(std.sys.Net.accept(listener)?)
+        } catch {
+            std.sys.IoError { .. } => .None
+        }
+        match move accepted {
+            .Some(conn) => {
+                handle_preview_conn(move conn, site)
+                served = served + 1u64
+            }
+            .None => {
+                if max_requests > 0u64 {
+                    break
+                }
+            }
+        }
+    }
+    .Ok(bound_port)
+}
+
+priv struct PreviewFlags {
+    pub out_dir: str = ""
+    pub serve: bool = false
+    pub port: u16 = 4321u16
+    pub preset: str = "paper"
+    pub theme: str = "light"
+    pub max_requests: u64 = 0u64
+}
+
+priv fn parse_preview_flags(args: [str]) -> Result<PreviewFlags, str> {
+    let f = PreviewFlags {}
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a = args[i]
+        if a == "--serve" {
+            f.serve = true
+        } else if a == "--out" && i + 1u64 < args.len() {
+            i = i + 1u64
+            f.out_dir = args[i].clone()
+        } else if a == "--preset" && i + 1u64 < args.len() {
+            i = i + 1u64
+            f.preset = args[i].clone()
+        } else if a == "--theme" && i + 1u64 < args.len() {
+            i = i + 1u64
+            f.theme = args[i].clone()
+        } else if a == "--port" && i + 1u64 < args.len() {
+            i = i + 1u64
+            match parse_u64_strict(args[i]) {
+                .Some(p) => {
+                    if p > 65535u64 {
+                        return .Err("port out of range: ${args[i]}")
+                    }
+                    f.port = p.to_u16()
+                }
+                .None => { return .Err("invalid port: ${args[i]}") }
+            }
+        } else if a == "--max-requests" && i + 1u64 < args.len() {
+            i = i + 1u64
+            match parse_u64_strict(args[i]) {
+                .Some(m) => { f.max_requests = m }
+                .None => { return .Err("invalid --max-requests: ${args[i]}") }
+            }
+        } else {
+            return .Err("unexpected argument '${a}'")
+        }
+        i = i + 1u64
+    }
+    .Ok(f)
+}
+
+/// Implements `bloodui preview --out <dir>` and `bloodui preview --serve [--port 4321]`.
+pub fn cmd_preview(args: [str]) -> (u8, str, str) needs { std.sys.Fs, std.sys.Net } {
+    let flags = match parse_preview_flags(args) {
+        .Ok(f) => f
+        .Err(e) => { return (2u8, "", "bloodui preview: ${e}") }
+    }
+    if !flags.serve && flags.out_dir.is_empty() {
+        return (2u8, "", "bloodui preview: pass --out <dir> or --serve")
+    }
+    let preset = match parse_preset_arg(flags.preset) {
+        .Some(p) => p
+        .None => { return (2u8, "", "bloodui preview: unknown preset '${flags.preset}'") }
+    }
+    let mode = match parse_theme_mode_arg(flags.theme) {
+        .Some(m) => m
+        .None => { return (2u8, "", "bloodui preview: unknown theme '${flags.theme}' (expected light|dark)") }
+    }
+    let site = build_preview_site(preset, mode)
+    if flags.serve {
+        match serve_preview_loopback(flags.port, site, flags.max_requests) {
+            .Ok(p) => (0u8, "{\"served\":true,\"host\":\"127.0.0.1\",\"port\":${p}}", "")
+            .Err(e) => (1u8, "", "bloodui preview: ${e}")
+        }
+    } else {
+        match write_preview_site(flags.out_dir, flags.preset, flags.theme, site) {
+            .Ok(rep) => (0u8, std.json.encode(rep), "")
+            .Err(e) => (1u8, "", "bloodui preview: ${e}")
+        }
+    }
+}

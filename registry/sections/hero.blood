@@ -1,0 +1,59 @@
+namespace {{NAMESPACE}}
+
+/// Call-to-action link button inside `HeroProps`.
+@derive(Eq, Show)
+pub struct HeroAction {
+    pub label: str
+    pub href: str
+    pub primary: bool = true
+}
+
+/// Configuration properties for `render_hero`.
+@derive(Eq, Show)
+pub struct HeroProps {
+    pub eyebrow: str = ""
+    pub title: str = ""
+    pub lead: str = ""
+    pub actions: Vec<HeroAction> = []
+}
+
+priv fn hero_push_action(mut out: std.bytes.Bytes, act: HeroAction) {
+    let cls = if act.primary { "bui-btn bui-btn--primary" } else { "bui-btn" }
+    out.push_str("<a class=\"")
+    out.push_str(cls)
+    out.push_str("\" href=\"")
+    out.push_str(escape_attr(sanitize_url(act.href)))
+    out.push_str("\">")
+    out.push_str(escape_html(act.label))
+    out.push_str("</a>")
+}
+
+/// Renders a product-led hero section with optional eyebrow badge, `<h1>` title, lead copy, and sanitized CTA links.
+pub fn render_hero(props: HeroProps) -> str {
+    let out = std.bytes.Bytes.with_capacity(320u64 + props.title.len() + props.lead.len() + props.actions.len() * 96u64)
+    out.push_str("<section class=\"bui-hero\">")
+    if !props.eyebrow.is_empty() {
+        out.push_str("<div class=\"bui-hero-eyebrow\">")
+        out.push_str(render_badge(props.eyebrow, .Accent))
+        out.push_str("</div>")
+    }
+    out.push_str("<h1 class=\"bui-hero-title\">")
+    out.push_str(escape_html(props.title))
+    out.push_str("</h1>")
+    if !props.lead.is_empty() {
+        out.push_str("<p class=\"bui-hero-lead\">")
+        out.push_str(escape_html(props.lead))
+        out.push_str("</p>")
+    }
+    if props.actions.len() > 0u64 {
+        out.push_str("<div class=\"bui-hero-actions\">")
+        let i: u64 = 0u64
+        while i < props.actions.len() {
+            hero_push_action(mut out, props.actions[i])
+            i = i + 1u64
+        }
+        out.push_str("</div>")
+    }
+    out.push_str("</section>")
+    bui_bytes_to_str(move out)
+}

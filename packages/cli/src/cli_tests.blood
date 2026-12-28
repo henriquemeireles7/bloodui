@@ -1,0 +1,164 @@
+namespace bloodui.cli
+
+priv fn test_temp_dir(tag: str) -> str needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    "/tmp/bloodui-cli-test-${tag}-${now}"
+}
+
+priv fn cleanup_dir(dir: str) needs { std.sys.Fs } {
+    let _ = try { std.sys.Fs.remove_tree(dir)?; true } catch { std.sys.IoError { .. } => false }
+}
+
+test "path traversal and namespace validators reject unsafe inputs" {
+    assert is_safe_target_file("button.blood")
+    assert is_safe_target_file("pricing-grid.blood")
+    assert !is_safe_target_file("")
+    assert !is_safe_target_file(".")
+    assert !is_safe_target_file("..")
+    assert !is_safe_target_file("../evil.blood")
+    assert !is_safe_target_file("sub/button.blood")
+    assert !is_safe_target_file("sub\\button.blood")
+    assert !is_safe_target_file(".hidden.blood")
+    assert is_safe_rel_path("registry/components/button.blood")
+    assert !is_safe_rel_path("/etc/passwd")
+    assert !is_safe_rel_path("../registry.json")
+    assert is_valid_namespace("ui")
+    assert is_valid_namespace("fresh_app")
+    assert is_valid_namespace("my_app.ui")
+    assert !is_valid_namespace("")
+    assert !is_valid_namespace("123bad")
+    assert !is_valid_namespace("bad..ns")
+    assert !is_valid_namespace("bad-ns")
+}
+
+test "replace_all_str substitutes namespace tokens accurately" {
+    let src = "namespace {{NAMESPACE}}\n// {{NAMESPACE}} ready\n"
+    let out = replace_all_str(src, "{{NAMESPACE}}", "fresh_app.ui")
+    assert out == "namespace fresh_app.ui\n// fresh_app.ui ready\n"
+}
+
+test "list command returns all 31 registry items and supports --kind and --json" {
+    provide { std.sys.Host } {
+        let (code, text, err) = run_cli(["list"])
+        assert code == 0u8
+        assert err.is_empty()
+        assert text.contains("button")
+        assert text.contains("pricing-grid")
+
+        let (jcode, jout, jerr) = run_cli(["list", "--kind", "section", "--json"])
+        assert jcode == 0u8
+        assert jerr.is_empty()
+        let sections = try { std.json.decode<Vec<RegistryItem>>(jout)? } catch { std.json.Bad { .. } => [] }
+        assert sections.len() == 10u64
+        assert sections[0u64].kind == "section"
+    }
+}
+
+test "init and add write selective templates, respect bloodui.json, and skip without --force" {
+    provide { std.sys.Host } {
+        let root = test_temp_dir("init-add")
+        defer cleanup_dir(root)
+        let out_dir = std.path.join(root, "src/ui")
+
+        let (c1, o1, e1) = run_cli(["init", "--out", out_dir.clone(), "--namespace", "demo_ui", "--preset", "forest"])
+        assert c1 == 0u8
+        assert e1.is_empty()
+        assert o1.contains("escape.blood")
+        assert o1.contains("tokens.blood")
+        assert o1.contains("bloodui.json")
+
+        let (c2, o2, e2) = run_cli(["add", "button", "pricing-grid", "--out", out_dir.clone()])
+        assert c2 == 0u8
+        assert e2.is_empty()
+        assert o2.contains("\"namespace\":\"demo_ui\"")
+        assert o2.contains("button.blood")
+        assert o2.contains("badge.blood")
+        assert o2.contains("pricing-grid.blood")
+
+        let btn_src = try { std.sys.Fs.read_text(std.path.join(out_dir, "button.blood"))? } catch { _ => "" }
+        assert btn_src.contains("namespace demo_ui")
+        assert !btn_src.contains("{{NAMESPACE}}")
+
+        let dialog_exists = try { std.sys.Fs.exists(std.path.join(out_dir, "dialog.blood"))? } catch { _ => true }
+        assert !dialog_exists
+
+        let (c3, o3, _) = run_cli(["add", "button", "--out", out_dir.clone()])
+        assert c3 == 0u8
+        let rep3 = try { std.json.decode<WriteReport>(o3)? } catch { std.json.Bad { .. } => WriteReport { command: "", out_dir: "", r#namespace: "", written: [], skipped: [] } }
+        assert rep3.written.len() == 0u64
+        assert rep3.skipped.len() >= 3u64
+
+        let (c4, o4, _) = run_cli(["add", "button", "--out", out_dir.clone(), "--force"])
+        assert c4 == 0u8
+        let rep4 = try { std.json.decode<WriteReport>(o4)? } catch { std.json.Bad { .. } => WriteReport { command: "", out_dir: "", r#namespace: "", written: [], skipped: [] } }
+        assert rep4.written.len() == 3u64
+
+        let (c5, _, e5) = run_cli(["add", "does-not-exist", "--out", out_dir.clone()])
+        assert c5 != 0u8
+        assert e5.contains("unknown registry item")
+    }
+}
+
+test "preview --out writes all 7 pages and supports preset and dark mode" {
+    provide { std.sys.Host } {
+        let root = test_temp_dir("preview")
+        defer cleanup_dir(root)
+        let (code, out, err) = run_cli(["preview", "--out", root.clone(), "--preset", "obsidian", "--theme", "dark"])
+        assert code == 0u8
+        assert err.is_empty()
+        let rep = try { std.json.decode<PreviewWriteReport>(out)? } catch { std.json.Bad { .. } => PreviewWriteReport { out_dir: "", preset: "", theme: "", files: [] } }
+        assert rep.files.len() == 7u64
+
+        let idx = try { std.sys.Fs.read_text(std.path.join(root, "index.html"))? } catch { _ => "" }
+        assert idx.contains("data-theme=\"dark\"")
+        assert idx.contains("data-bui-test-mode=\"true\"")
+        assert idx.contains("—")
+
+        let comps = try { std.sys.Fs.read_text(std.path.join(root, "components.html"))? } catch { _ => "" }
+        assert comps.contains("role=\"dialog\"")
+        assert comps.contains("role=\"tablist\"")
+        assert comps.contains("bui-approval")
+        assert comps.contains("bui-money-input")
+
+        let docs = try { std.sys.Fs.read_text(std.path.join(root, "docs.html"))? } catch { _ => "" }
+        assert docs.contains("Mode A")
+        assert docs.contains("Mode B")
+        assert docs.contains("bloodui add")
+
+        let sm = try { std.sys.Fs.read_text(std.path.join(root, "sitemap.xml"))? } catch { _ => "" }
+        assert sm.contains("<urlset")
+        let llms = try { std.sys.Fs.read_text(std.path.join(root, "llms.txt"))? } catch { _ => "" }
+        assert llms.contains("# bloodui")
+    }
+}
+
+test "preview HTTP request parser and router handle all routes and 404" {
+    let site = build_preview_site(.Paper, .Light)
+    assert parse_http_target("GET /components?mode=dark HTTP/1.1\r\nHost: localhost\r\n\r\n") == "/components"
+    assert route_preview_request(site, "/").status_code == 200u16
+    assert route_preview_request(site, "/components").status_code == 200u16
+    assert route_preview_request(site, "/docs").status_code == 200u16
+    assert route_preview_request(site, "/changelog").status_code == 200u16
+    assert route_preview_request(site, "/sitemap.xml").content_type == "application/xml; charset=utf-8"
+    assert route_preview_request(site, "/robots.txt").content_type == "text/plain; charset=utf-8"
+    assert route_preview_request(site, "/llms.txt").content_type == "text/plain; charset=utf-8"
+    assert route_preview_request(site, "/missing").status_code == 404u16
+    let hdr = format_http_header(route_preview_request(site, "/robots.txt"))
+    let hdr_str = cli_bytes_to_str(move hdr)
+    assert hdr_str.contains("HTTP/1.1 200 OK")
+    assert hdr_str.contains("X-Content-Type-Options: nosniff")
+}
+
+test "bench command runs all 7 microbenchmarks and outputs valid JSON" {
+    provide { std.sys.Host } {
+        let (code, out, err) = run_cli(["bench", "--n", "5"])
+        assert code == 0u8
+        assert err.is_empty()
+        let rep = try { std.json.decode<BenchReport>(out)? } catch { std.json.Bad { .. } => BenchReport { version: "", iterations: 0u64, benchmarks: [] } }
+        assert rep.iterations == 5u64
+        assert rep.benchmarks.len() == 7u64
+        assert rep.benchmarks[0u64].name == "escape_html_clean"
+        assert rep.benchmarks[6u64].name == "render_page_shell"
+        assert rep.benchmarks[0u64].checksum > 0u64
+    }
+}

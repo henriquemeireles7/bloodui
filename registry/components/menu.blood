@@ -1,0 +1,72 @@
+namespace {{NAMESPACE}}
+
+/// Single action or separator entry inside `MenuProps`.
+@derive(Eq, Show)
+pub struct MenuItem {
+    pub id: str = ""
+    pub label: str = ""
+    pub disabled: bool = false
+    pub separator: bool = false
+    pub danger: bool = false
+}
+
+/// Configuration properties for `render_menu`.
+@derive(Eq, Show)
+pub struct MenuProps {
+    pub id: str = "menu"
+    pub trigger_label: str = "Menu"
+    pub open: bool = false
+    pub items: Vec<MenuItem> = []
+}
+
+priv fn menu_push_item(mut out: std.bytes.Bytes, item: MenuItem) {
+    if item.separator {
+        out.push_str("<hr class=\"bui-menu-sep\" role=\"separator\"/>")
+        return
+    }
+    out.push_str("<button type=\"button\" role=\"menuitem\" class=\"bui-menu-item\"")
+    if !item.id.is_empty() {
+        out.push_str(" data-item-id=\"")
+        out.push_str(sanitize_id(item.id))
+        out.push_str("\"")
+    }
+    if item.danger {
+        out.push_str(" data-tone=\"danger\"")
+    }
+    if item.disabled {
+        out.push_str(" aria-disabled=\"true\"")
+    }
+    out.push_str(">")
+    out.push_str(escape_html(item.label))
+    out.push_str("</button>")
+}
+
+/// Renders an accessible dropdown menu trigger and `role="menu"` list with separator and `aria-disabled` support.
+pub fn render_menu(props: MenuProps) -> str {
+    let sid = sanitize_id(props.id)
+    let out = std.bytes.Bytes.with_capacity(256u64 + props.items.len() * 96u64)
+    out.push_str("<div class=\"bui-menu\" data-bui-menu><button type=\"button\" id=\"")
+    out.push_str(sid)
+    out.push_str("-trigger\" class=\"bui-btn bui-menu-trigger\" aria-haspopup=\"menu\" aria-expanded=\"")
+    out.push_str(if props.open { "true" } else { "false" })
+    out.push_str("\" aria-controls=\"")
+    out.push_str(sid)
+    out.push_str("-list\">")
+    out.push_str(escape_html(props.trigger_label))
+    out.push_str("</button><div id=\"")
+    out.push_str(sid)
+    out.push_str("-list\" class=\"bui-menu-list\" role=\"menu\" aria-labelledby=\"")
+    out.push_str(sid)
+    out.push_str("-trigger\"")
+    if !props.open {
+        out.push_str(" hidden")
+    }
+    out.push_str(">")
+    let i: u64 = 0u64
+    while i < props.items.len() {
+        menu_push_item(mut out, props.items[i])
+        i = i + 1u64
+    }
+    out.push_str("</div></div>")
+    bui_bytes_to_str(move out)
+}

@@ -1,0 +1,63 @@
+namespace {{NAMESPACE}}
+
+/// Configuration properties for `render_feature_split`.
+@derive(Eq, Show)
+pub struct FeatureSplitProps {
+    pub eyebrow: str = ""
+    pub title: str = ""
+    pub description: str = ""
+    pub bullets: Vec<str> = []
+    pub media_html: str = ""
+    pub reverse: bool = false
+    pub cta_label: str = ""
+    pub cta_href: str = ""
+}
+
+priv fn fs_push_bullets(mut out: std.bytes.Bytes, bullets: [str]) {
+    if bullets.len() == 0u64 {
+        return
+    }
+    out.push_str("<ul class=\"bui-plan-features\">")
+    let i: u64 = 0u64
+    while i < bullets.len() {
+        out.push_str("<li>")
+        out.push_str(escape_html(bullets[i]))
+        out.push_str("</li>")
+        i = i + 1u64
+    }
+    out.push_str("</ul>")
+}
+
+/// Renders a two-column responsive feature split with escaped copy, optional bullets, sanitized CTA, and trusted `media_html`.
+pub fn render_feature_split(props: FeatureSplitProps) -> str {
+    let cls = if props.reverse { "bui-split bui-split--reverse" } else { "bui-split" }
+    let out = std.bytes.Bytes.with_capacity(320u64 + props.title.len() + props.description.len() + props.media_html.len())
+    out.push_str("<section class=\"")
+    out.push_str(cls)
+    out.push_str("\"><div class=\"bui-split-content\">")
+    if !props.eyebrow.is_empty() {
+        out.push_str("<p class=\"bui-muted\">")
+        out.push_str(escape_html(props.eyebrow))
+        out.push_str("</p>")
+    }
+    out.push_str("<h2>")
+    out.push_str(escape_html(props.title))
+    out.push_str("</h2>")
+    if !props.description.is_empty() {
+        out.push_str("<p class=\"bui-muted\">")
+        out.push_str(escape_html(props.description))
+        out.push_str("</p>")
+    }
+    fs_push_bullets(mut out, props.bullets.view_of())
+    if !props.cta_label.is_empty() && !props.cta_href.is_empty() {
+        out.push_str("<div><a class=\"bui-btn bui-btn--primary\" href=\"")
+        out.push_str(escape_attr(sanitize_url(props.cta_href)))
+        out.push_str("\">")
+        out.push_str(escape_html(props.cta_label))
+        out.push_str("</a></div>")
+    }
+    out.push_str("</div><div class=\"bui-split-media\">")
+    out.push_str(props.media_html)
+    out.push_str("</div></section>")
+    bui_bytes_to_str(move out)
+}

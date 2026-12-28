@@ -1,0 +1,98 @@
+namespace {{NAMESPACE}}
+
+priv fn av_is_ascii_ws(b: u8) -> bool {
+    b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8
+}
+
+priv fn av_utf8_char_len(b: u8) -> u64 {
+    if b < 128u8 {
+        1u64
+    } else if b >= 240u8 {
+        4u64
+    } else if b >= 224u8 {
+        3u64
+    } else if b >= 192u8 {
+        2u64
+    } else {
+        1u64
+    }
+}
+
+priv fn av_push_initial(mut out: std.bytes.Bytes, raw: [u8], pos: u64) {
+    let b = raw[pos]
+    if b < 128u8 {
+        let up = if b >= 97u8 && b <= 122u8 { b - 32u8 } else { b }
+        out.push_byte(up)
+        return
+    }
+    let clen = av_utf8_char_len(b)
+    if pos + clen <= raw.len() {
+        out.push_bytes(raw[pos..(pos + clen)])
+    } else {
+        out.push_byte(63u8)
+    }
+}
+
+priv fn av_find_words(raw: [u8]) -> (Option<u64>, Option<u64>) {
+    let n = raw.len()
+    let i: u64 = 0u64
+    let first: Option<u64> = .None
+    let last: Option<u64> = .None
+    let in_word = false
+    while i < n {
+        let ws = av_is_ascii_ws(raw[i])
+        if !ws && !in_word {
+            match first {
+                .None => first = .Some(i)
+                .Some(_) => last = .Some(i)
+            }
+            in_word = true
+        } else if ws {
+            in_word = false
+        }
+        i = i + 1u64
+    }
+    (first, last)
+}
+
+/// Extracts uppercase ASCII or UTF-8 byte-safe initials from the first and last words of `name`, falling back to `"?"`.
+pub fn initials_of(name: str) -> str {
+    let raw: [u8] = name
+    let words = av_find_words(raw)
+    match words.0 {
+        .None => "?"
+        .Some(first_pos) => {
+            let out = std.bytes.Bytes.with_capacity(8u64)
+            av_push_initial(mut out, raw, first_pos)
+            match words.1 {
+                .Some(last_pos) => av_push_initial(mut out, raw, last_pos)
+                .None => {}
+            }
+            bui_bytes_to_str(move out)
+        }
+    }
+}
+
+/// Renders an avatar with initials fallback, sanitized image URL, and proper decorative or `role="img"` semantics.
+pub fn render_avatar(name: str, img_url: str, decorative: bool) -> str {
+    let initials = escape_html(initials_of(name))
+    let out = std.bytes.Bytes.with_capacity(128u64 + name.len() + img_url.len())
+    if decorative {
+        out.push_str("<span class=\"bui-avatar\" aria-hidden=\"true\">")
+    } else {
+        out.push_str("<span class=\"bui-avatar\" role=\"img\" aria-label=\"")
+        out.push_str(escape_attr(name))
+        out.push_str("\">")
+    }
+    out.push_str(initials)
+    if !img_url.is_empty() {
+        let safe_url = sanitize_url(img_url)
+        if safe_url != "#" {
+            out.push_str("<img class=\"bui-avatar-img\" src=\"")
+            out.push_str(escape_attr(safe_url))
+            out.push_str("\" alt=\"\"/>")
+        }
+    }
+    out.push_str("</span>")
+    bui_bytes_to_str(move out)
+}

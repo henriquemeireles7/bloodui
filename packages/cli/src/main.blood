@@ -1,0 +1,103 @@
+namespace bloodui.cli
+
+/// CLI version matching the bloodui v0.1.0 workspace release.
+pub const CLI_VERSION: str = "0.1.0"
+
+/// Writes a line to stdout, ignoring broken-pipe errors cleanly.
+pub fn println_out(s: str) needs { std.sys.Stdio } {
+    let _ = try std.sys.Stdio.write_out(std.bytes.of_str("${s}\n"))
+}
+
+/// Writes an error line to stderr.
+pub fn eprintln_err(s: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(s)
+}
+
+/// Converts a `std.bytes.Bytes` buffer into a UTF-8 string.
+pub fn cli_bytes_to_str(move out: std.bytes.Bytes) -> str {
+    try { std.bytes.Bytes.into_str(move out)? } catch { _ => "" }
+}
+
+/// Parses an unsigned 64-bit decimal integer cleanly.
+pub fn parse_u64_strict(s: str) -> Option<u64> {
+    let raw: [u8] = s
+    if raw.len() == 0u64 || raw.len() > 18u64 {
+        return .None
+    }
+    let acc: u64 = 0u64
+    let i: u64 = 0u64
+    while i < raw.len() {
+        let b = raw[i]
+        if b < 48u8 || b > 57u8 {
+            return .None
+        }
+        acc = acc * 10u64 + (b - 48u8).to_u64()
+        i = i + 1u64
+    }
+    .Some(acc)
+}
+
+/// Parses a `ThemePresetId` from a CLI flag value (`paper`, `obsidian`, `forest`).
+pub fn parse_preset_arg(raw: str) -> Option<bloodui.themes.ThemePresetId> {
+    bloodui.themes.preset_by_name(raw)
+}
+
+/// Parses a `ThemeMode` from a CLI flag value (`light` or `dark`).
+pub fn parse_theme_mode_arg(raw: str) -> Option<bloodui.themes.ThemeMode> {
+    if raw == "light" || raw == "Light" || raw == "LIGHT" {
+        return .Some(.Light)
+    }
+    if raw == "dark" || raw == "Dark" || raw == "DARK" {
+        return .Some(.Dark)
+    }
+    .None
+}
+
+/// Returns concise CLI usage help text.
+pub fn help_text() -> str {
+    "bloodui ${CLI_VERSION} — Headless & styled Blood UI + Website/Docs Kit\n\nUSAGE:\n  bloodui list [--kind component|section|lib|theme] [--json] [--registry DIR]\n  bloodui init [--out ./src/ui] [--namespace ui] [--preset paper|obsidian|forest] [--registry DIR] [--force]\n  bloodui add <item>... [--out ./src/ui] [--namespace ui] [--registry DIR] [--force]\n  bloodui preview --out <dir> [--preset paper|obsidian|forest] [--theme light|dark]\n  bloodui preview --serve [--port 4321] [--preset paper|obsidian|forest] [--theme light|dark]\n  bloodui bench [--n 500]\n  bloodui help | --help | --version"
+}
+
+priv fn slice_tail(args: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    let i: u64 = 1u64
+    while i < args.len() {
+        out.push(args[i].clone())
+        i = i + 1u64
+    }
+    out
+}
+
+/// Executes a parsed CLI argument vector and returns `(exit_code, stdout, stderr)`.
+pub fn run_cli(args: [str]) -> (u8, str, str) needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Net } {
+    if args.len() == 0u64 {
+        return (0u8, help_text(), "")
+    }
+    let cmd = args[0u64]
+    let rest = slice_tail(args)
+    match cmd {
+        "help" | "--help" | "-h" => (0u8, help_text(), "")
+        "version" | "--version" | "-v" => (0u8, "bloodui ${CLI_VERSION}", "")
+        "list" => cmd_list(rest.view_of())
+        "init" => cmd_init(rest.view_of())
+        "add" => cmd_add(rest.view_of())
+        "preview" => cmd_preview(rest.view_of())
+        "bench" => cmd_bench(rest.view_of())
+        _ => (2u8, "", "bloodui: unknown command '${cmd}'. Run 'bloodui --help' for usage.")
+    }
+}
+
+/// Binary entry point for `bloodui.cli`.
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let (code, out, err) = run_cli(args.view_of())
+        if !out.is_empty() {
+            println_out(out)
+        }
+        if !err.is_empty() {
+            eprintln_err(err)
+        }
+        code
+    }
+}

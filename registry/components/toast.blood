@@ -1,0 +1,77 @@
+namespace {{NAMESPACE}}
+
+/// Maximum number of concurrent visible toasts before eviction runs.
+pub const MAX_TOASTS: u64 = 3u64
+
+/// Single toast notification item.
+@derive(Eq, Show)
+pub struct ToastItem {
+    pub id: str
+    pub message: str
+    pub tone: Tone = .Neutral
+}
+
+priv fn toast_eviction_index(list: [ToastItem]) -> u64 {
+    let i: u64 = 0u64
+    while i < list.len() {
+        if list[i].tone != .Danger {
+            return i
+        }
+        i = i + 1u64
+    }
+    0u64
+}
+
+/// Appends a toast while enforcing `MAX_TOASTS`, evicting the oldest non-danger toast before any danger toast.
+pub fn add_toast(existing: [ToastItem], next: ToastItem) -> Vec<ToastItem> {
+    let out: Vec<ToastItem> = []
+    let i: u64 = 0u64
+    while i < existing.len() {
+        out.push(existing[i].clone())
+        i = i + 1u64
+    }
+    while out.len() >= MAX_TOASTS {
+        let drop_idx = toast_eviction_index(out.view_of())
+        let _removed: Option<ToastItem> = try { .Some(out.remove(drop_idx)?) } catch { std.NotFound { .. } => .None }
+    }
+    out.push(next.clone())
+    out
+}
+
+priv fn toast_push_item(mut out: std.bytes.Bytes, toast: ToastItem) {
+    let tid = sanitize_id(toast.id)
+    out.push_str("<div class=\"bui-toast\" data-tone=\"")
+    out.push_str(tone_attr(toast.tone))
+    out.push_str("\" data-toast-id=\"")
+    out.push_str(tid)
+    out.push_str("\"><p>")
+    out.push_str(escape_html(toast.message))
+    out.push_str("</p><button type=\"button\" class=\"bui-toast-dismiss\" data-bui-dismiss=\"")
+    out.push_str(tid)
+    out.push_str("\" aria-label=\"Dismiss: ")
+    out.push_str(escape_attr(toast.message))
+    out.push_str("\">Dismiss</button></div>")
+}
+
+/// Renders the persistent toast live region (always emitting both `role="alert"` and `role="status"` containers).
+pub fn render_toast_region(toasts: [ToastItem]) -> str {
+    let out = std.bytes.Bytes.with_capacity(128u64 + toasts.len() * 192u64)
+    out.push_str("<div class=\"bui-toast-region\"><div role=\"alert\">")
+    let i: u64 = 0u64
+    while i < toasts.len() {
+        if toasts[i].tone == .Danger {
+            toast_push_item(mut out, toasts[i])
+        }
+        i = i + 1u64
+    }
+    out.push_str("</div><div role=\"status\">")
+    let j: u64 = 0u64
+    while j < toasts.len() {
+        if toasts[j].tone != .Danger {
+            toast_push_item(mut out, toasts[j])
+        }
+        j = j + 1u64
+    }
+    out.push_str("</div></div>")
+    bui_bytes_to_str(move out)
+}

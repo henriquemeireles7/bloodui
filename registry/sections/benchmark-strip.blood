@@ -1,0 +1,54 @@
+namespace {{NAMESPACE}}
+
+/// Single measured benchmark metric inside `BenchmarkStripProps`.
+/// Use `.None` for unmeasured values so they render as `UNKNOWN_DASH` ("—"), never zero.
+@derive(Eq, Show)
+pub struct BenchmarkItem {
+    pub label: str
+    pub value: Option<str> = .None
+    pub detail: str = ""
+}
+
+/// Configuration properties for `render_benchmark_strip`.
+@derive(Eq, Show)
+pub struct BenchmarkStripProps {
+    pub aria_label: str = "Key benchmarks"
+    pub items: Vec<BenchmarkItem> = []
+}
+
+priv fn bm_value_text(val: Option<str>) -> str {
+    match val {
+        .None => UNKNOWN_DASH
+        .Some(v) => if v.is_empty() { UNKNOWN_DASH } else { escape_html(v) }
+    }
+}
+
+priv fn bm_push_item(mut out: std.bytes.Bytes, item: BenchmarkItem) {
+    out.push_str("<div class=\"bui-benchmark-item\"><span class=\"bui-benchmark-value\">")
+    out.push_str(bm_value_text(item.value))
+    out.push_str("</span><span class=\"bui-benchmark-label\">")
+    out.push_str(escape_html(item.label))
+    out.push_str("</span>")
+    if !item.detail.is_empty() {
+        out.push_str("<span class=\"bui-hint\">")
+        out.push_str(escape_html(item.detail))
+        out.push_str("</span>")
+    }
+    out.push_str("</div>")
+}
+
+/// Renders a responsive benchmark strip honoring "unknown never zero" for missing measurements.
+pub fn render_benchmark_strip(props: BenchmarkStripProps) -> str {
+    let lbl = if props.aria_label.is_empty() { "Key benchmarks" } else { props.aria_label }
+    let out = std.bytes.Bytes.with_capacity(192u64 + props.items.len() * 128u64)
+    out.push_str("<section class=\"bui-benchmarks\" aria-label=\"")
+    out.push_str(escape_attr(lbl))
+    out.push_str("\">")
+    let i: u64 = 0u64
+    while i < props.items.len() {
+        bm_push_item(mut out, props.items[i])
+        i = i + 1u64
+    }
+    out.push_str("</section>")
+    bui_bytes_to_str(move out)
+}

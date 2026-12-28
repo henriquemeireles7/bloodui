@@ -1,0 +1,12 @@
+namespace {{NAMESPACE}}
+
+/// Renders a semantic badge with escaped text and a `data-tone` attribute.
+pub fn render_badge(label: str, tone: Tone) -> str {
+    let out = std.bytes.Bytes.with_capacity(64u64 + label.len())
+    out.push_str("<span class=\"bui-badge\" data-tone=\"")
+    out.push_str(tone_attr(tone))
+    out.push_str("\">")
+    out.push_str(escape_html(label))
+    out.push_str("</span>")
+    bui_bytes_to_str(move out)
+}

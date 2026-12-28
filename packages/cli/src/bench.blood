@@ -1,0 +1,200 @@
+namespace bloodui.cli
+
+/// Single microbenchmark measurement entry emitted by `bloodui bench`.
+@derive(std.Json, Eq, Show)
+pub struct BenchEntry {
+    pub name: str
+    pub iterations: u64
+    pub total_ns: u64
+    pub ns_per_op: u64
+    pub ops_per_sec: u64
+    pub checksum: u64
+}
+
+/// Top-level JSON report emitted by `bloodui bench`.
+@derive(std.Json, Eq, Show)
+pub struct BenchReport {
+    pub version: str
+    pub iterations: u64
+    pub benchmarks: Vec<BenchEntry>
+}
+
+priv fn make_entry(name: str, iterations: u64, total_ns: u64, checksum: u64) -> BenchEntry {
+    let safe_n = if iterations == 0u64 { 1u64 } else { iterations }
+    let ns_op = total_ns / safe_n
+    let ops_sec = if total_ns == 0u64 {
+        0u64
+    } else {
+        (safe_n * 1_000_000_000u64) / total_ns
+    }
+    BenchEntry {
+        name: name.clone(),
+        iterations: safe_n,
+        total_ns: total_ns,
+        ns_per_op: ns_op,
+        ops_per_sec: ops_sec,
+        checksum: checksum,
+    }
+}
+
+priv fn bench_escape_sample(name: str, sample: str, n: u64) -> BenchEntry needs { std.sys.Clock } {
+    let t0 = std.sys.Clock.now()
+    let acc: u64 = 0u64
+    let i: u64 = 0u64
+    while i < n {
+        let res = bloodui.core.escape_html(sample)
+        acc = acc + res.len()
+        i = i + 1u64
+    }
+    make_entry(name, n, std.sys.Clock.now() - t0, acc)
+}
+
+priv fn bench_escape_clean(n: u64) -> BenchEntry needs { std.sys.Clock } {
+    bench_escape_sample(
+        "escape_html_clean",
+        "Pure Blood headless UI primitives with zero capability requirements and clean typography.",
+        n,
+    )
+}
+
+priv fn bench_escape_xss(n: u64) -> BenchEntry needs { std.sys.Clock } {
+    bench_escape_sample(
+        "escape_html_xss",
+        "<script>alert(\"xss\" & 'payload')</script><img src=x onerror=\"steal()\">",
+        n,
+    )
+}
+
+priv fn bench_verify_theme_aa(n: u64) -> BenchEntry needs { std.sys.Clock } {
+    let tokens = bloodui.themes.preset_tokens(.Paper)
+    let t0 = std.sys.Clock.now()
+    let acc: u64 = 0u64
+    let i: u64 = 0u64
+    while i < n {
+        let ok = try { bloodui.themes.verify_theme_aa(tokens)? } catch { _ => false }
+        if ok {
+            acc = acc + 1u64
+        }
+        i = i + 1u64
+    }
+    make_entry("verify_theme_aa", n, std.sys.Clock.now() - t0, acc)
+}
+
+priv fn bench_emit_theme_css(n: u64) -> BenchEntry needs { std.sys.Clock } {
+    let t0 = std.sys.Clock.now()
+    let acc: u64 = 0u64
+    let i: u64 = 0u64
+    while i < n {
+        let css = bloodui.themes.emit_theme_css(.Paper)
+        acc = acc + css.len()
+        i = i + 1u64
+    }
+    make_entry("emit_theme_css", n, std.sys.Clock.now() - t0, acc)
+}
+
+priv fn bench_render_markdown(n: u64) -> BenchEntry needs { std.sys.Clock } {
+    let md = "# Release Notes\n\nShip **fast** and *accessible* UI with `caps: []`.\n\n- Zero Node\n- WCAG 2.2 AA\n\n```blood\nlet x = 42\n```\n\n> Built for speed."
+    let t0 = std.sys.Clock.now()
+    let acc: u64 = 0u64
+    let i: u64 = 0u64
+    while i < n {
+        let html = bloodui.site.render_markdown(md)
+        acc = acc + html.len()
+        i = i + 1u64
+    }
+    make_entry("render_markdown", n, std.sys.Clock.now() - t0, acc)
+}
+
+priv fn bench_render_data_table(n: u64) -> BenchEntry needs { std.sys.Clock } {
+    let props = bloodui.core.DataTableProps {
+        caption: "Bench table",
+        columns: [
+            bloodui.core.TableColumn { key: "id", label: "ID", sort: .Asc },
+            bloodui.core.TableColumn { key: "name", label: "Component" },
+            bloodui.core.TableColumn { key: "ns", label: "Latency", numeric: true },
+        ],
+        rows: [
+            bloodui.core.TableRow { id: "r1", cells: ["1", "Button", "120ns"] },
+            bloodui.core.TableRow { id: "r2", cells: ["2", "Dialog", "210ns"] },
+            bloodui.core.TableRow { id: "r3", cells: ["3", "PricingGrid", ""] },
+            bloodui.core.TableRow { id: "r4", cells: ["4", "DataTable", "450ns"] },
+        ],
+    }
+    let t0 = std.sys.Clock.now()
+    let acc: u64 = 0u64
+    let i: u64 = 0u64
+    while i < n {
+        let html = bloodui.core.render_data_table(props)
+        acc = acc + html.len()
+        i = i + 1u64
+    }
+    make_entry("render_data_table", n, std.sys.Clock.now() - t0, acc)
+}
+
+priv fn bench_render_page_shell(n: u64) -> BenchEntry needs { std.sys.Clock } {
+    let meta = bloodui.site.SiteMeta {
+        site_name: "bloodui",
+        base_url: "https://bloodui.dev",
+        title: "Bench",
+        description: "Microbenchmark page shell",
+        canonical_path: "/bench",
+        preset: .Paper,
+        default_mode: .Light,
+    }
+    let nav = bloodui.site.render_navbar(bloodui.site.NavbarProps { brand: "bloodui" })
+    let body = "<section class=\"bui-container\"><h1>Hello</h1></section>"
+    let footer = bloodui.site.render_legal_footer(bloodui.site.LegalFooterProps { brand: "bloodui" })
+    let t0 = std.sys.Clock.now()
+    let acc: u64 = 0u64
+    let i: u64 = 0u64
+    while i < n {
+        let html = bloodui.site.render_page_shell(meta, nav, body, footer)
+        acc = acc + html.len()
+        i = i + 1u64
+    }
+    make_entry("render_page_shell", n, std.sys.Clock.now() - t0, acc)
+}
+
+/// Runs all 7 deterministic microbenchmarks for `n` iterations each.
+pub fn run_benchmarks(n: u64) -> BenchReport needs { std.sys.Clock } {
+    let iters = if n == 0u64 { 1u64 } else { n }
+    BenchReport {
+        version: CLI_VERSION,
+        iterations: iters,
+        benchmarks: [
+            bench_escape_clean(iters),
+            bench_escape_xss(iters),
+            bench_verify_theme_aa(iters),
+            bench_emit_theme_css(iters),
+            bench_render_markdown(iters),
+            bench_render_data_table(iters),
+            bench_render_page_shell(iters),
+        ],
+    }
+}
+
+/// Implements `bloodui bench [--n 500]`.
+pub fn cmd_bench(args: [str]) -> (u8, str, str) needs { std.sys.Clock } {
+    let n: u64 = 500u64
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a = args[i]
+        if a == "--n" && i + 1u64 < args.len() {
+            i = i + 1u64
+            match parse_u64_strict(args[i]) {
+                .Some(v) => {
+                    if v == 0u64 {
+                        return (2u8, "", "bloodui bench: --n must be >= 1")
+                    }
+                    n = v
+                }
+                .None => { return (2u8, "", "bloodui bench: invalid --n value '${args[i]}'") }
+            }
+        } else {
+            return (2u8, "", "bloodui bench: unexpected argument '${a}'")
+        }
+        i = i + 1u64
+    }
+    let report = run_benchmarks(n)
+    (0u8, std.json.encode(report), "")
+}

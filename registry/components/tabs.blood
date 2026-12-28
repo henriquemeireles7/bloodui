@@ -1,0 +1,150 @@
+namespace {{NAMESPACE}}
+
+/// Single tab definition inside `TabsProps`.
+@derive(Eq, Show)
+pub struct TabItem {
+    pub id: str
+    pub label: str
+    pub panel_html: str
+    pub disabled: bool = false
+}
+
+/// Configuration properties for `render_tabs`.
+@derive(Eq, Show)
+pub struct TabsProps {
+    pub id: str = "tabs"
+    pub label: str = ""
+    pub active_id: str = ""
+    pub tabs: Vec<TabItem> = []
+}
+
+priv fn tab_find_str_index(ids: [str], target: str) -> Option<u64> {
+    let i: u64 = 0u64
+    while i < ids.len() {
+        if ids[i] == target {
+            return .Some(i)
+        }
+        i = i + 1u64
+    }
+    .None
+}
+
+/// Computes the next focused tab ID for keyboard navigation (`ArrowLeft`, `ArrowRight`, `Home`, `End`).
+pub fn tab_after_key(ids: [str], current: str, key: str) -> Option<str> {
+    let n = ids.len()
+    if n == 0u64 {
+        return .None
+    }
+    if key == "Home" {
+        return .Some(ids[0u64].clone())
+    }
+    if key == "End" {
+        return .Some(ids[n - 1u64].clone())
+    }
+    match tab_find_str_index(ids, current) {
+        .None => .None
+        .Some(idx) => {
+            if key == "ArrowRight" {
+                .Some(ids[(idx + 1u64) % n].clone())
+            } else if key == "ArrowLeft" {
+                let prev = if idx == 0u64 { n - 1u64 } else { idx - 1u64 }
+                .Some(ids[prev].clone())
+            } else {
+                .None
+            }
+        }
+    }
+}
+
+priv fn tab_resolve_active(tabs: [TabItem], active_id: str) -> Option<u64> {
+    let first_enabled: Option<u64> = .None
+    let i: u64 = 0u64
+    while i < tabs.len() {
+        if !tabs[i].disabled {
+            if tabs[i].id == active_id {
+                return .Some(i)
+            }
+            match first_enabled {
+                .None => first_enabled = .Some(i)
+                .Some(_) => {}
+            }
+        }
+        i = i + 1u64
+    }
+    first_enabled
+}
+
+priv fn tab_is_selected(selected: Option<u64>, idx: u64) -> bool {
+    match selected {
+        .Some(s) => s == idx
+        .None => false
+    }
+}
+
+priv fn tab_push_button(mut out: std.bytes.Bytes, sid: str, tab: TabItem, is_sel: bool) {
+    let tid = sanitize_id(tab.id)
+    out.push_str("<button type=\"button\" role=\"tab\" id=\"")
+    out.push_str(sid)
+    out.push_str("-tab-")
+    out.push_str(tid)
+    out.push_str("\" class=\"bui-tab\" aria-controls=\"")
+    out.push_str(sid)
+    out.push_str("-panel-")
+    out.push_str(tid)
+    out.push_str("\" aria-selected=\"")
+    out.push_str(if is_sel { "true" } else { "false" })
+    out.push_str("\" tabindex=\"")
+    out.push_str(if is_sel { "0" } else { "-1" })
+    out.push_str("\"")
+    if tab.disabled {
+        out.push_str(" aria-disabled=\"true\"")
+    }
+    out.push_str(">")
+    out.push_str(escape_html(tab.label))
+    out.push_str("</button>")
+}
+
+priv fn tab_push_panel(mut out: std.bytes.Bytes, sid: str, tab: TabItem, is_sel: bool) {
+    let tid = sanitize_id(tab.id)
+    out.push_str("<div role=\"tabpanel\" id=\"")
+    out.push_str(sid)
+    out.push_str("-panel-")
+    out.push_str(tid)
+    out.push_str("\" aria-labelledby=\"")
+    out.push_str(sid)
+    out.push_str("-tab-")
+    out.push_str(tid)
+    out.push_str("\" class=\"bui-tabpanel\"")
+    if !is_sel {
+        out.push_str(" hidden")
+    }
+    out.push_str(">")
+    out.push_str(tab.panel_html)
+    out.push_str("</div>")
+}
+
+/// Renders an accessible tablist with roving tabindex, fallback to the first enabled tab, and all panels mounted.
+pub fn render_tabs(props: TabsProps) -> str {
+    let sid = sanitize_id(props.id)
+    let view = props.tabs.view_of()
+    let selected = tab_resolve_active(view, props.active_id)
+    let out = std.bytes.Bytes.with_capacity(256u64 + view.len() * 192u64)
+    out.push_str("<div class=\"bui-tabs\" id=\"")
+    out.push_str(sid)
+    out.push_str("\" data-bui-tabs><div class=\"bui-tablist\" role=\"tablist\" aria-label=\"")
+    out.push_str(escape_attr(props.label))
+    out.push_str("\">")
+    let i: u64 = 0u64
+    while i < view.len() {
+        tab_push_button(mut out, sid, view[i], tab_is_selected(selected, i))
+        i = i + 1u64
+    }
+    out.push_str("</div>")
+    let j: u64 = 0u64
+    while j < view.len() {
+        tab_push_panel(mut out, sid, view[j], tab_is_selected(selected, j))
+        j = j + 1u64
+    }
+    out.push_str("</div>")
+    bui_bytes_to_str(move out)
+}

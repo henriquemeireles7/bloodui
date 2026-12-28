@@ -1,0 +1,12 @@
+Package {
+    name: "bloodui.cli"
+    version: "0.1.0"
+    entry: "bloodui.cli.main"
+    caps: [.Fs, .Env, .Stdio, .Clock, .Net]
+    test_caps: [.Fs, .Env, .Stdio, .Clock, .Net]
+    deps: [
+        Dep { name: "bloodui.core", caps: [] }
+        Dep { name: "bloodui.themes", caps: [] }
+        Dep { name: "bloodui.site", caps: [] }
+    ]
+}

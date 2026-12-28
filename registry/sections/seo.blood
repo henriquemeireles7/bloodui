@@ -1,0 +1,208 @@
+namespace {{NAMESPACE}}
+
+/// Page metadata for OpenGraph, Twitter cards, and canonical `<head>` tags.
+@derive(Eq, Show)
+pub struct SeoMeta {
+    pub title: str
+    pub description: str
+    pub canonical_url: str = ""
+    pub og_image: str = ""
+    pub og_type: str = "website"
+    pub site_name: str = ""
+    pub noindex: bool = false
+}
+
+/// Single URL entry for `render_sitemap_xml`.
+@derive(Eq, Show)
+pub struct SitemapEntry {
+    pub loc: str
+    pub lastmod: str = ""
+    pub changefreq: str = ""
+}
+
+/// Documentation link entry for `render_llms_txt`.
+@derive(Eq, Show)
+pub struct LlmsDocLink {
+    pub title: str
+    pub url: str
+    pub summary: str = ""
+}
+
+priv fn seo_push_meta(mut out: std.bytes.Bytes, attr: str, key: str, content: str) {
+    if content.is_empty() {
+        return
+    }
+    out.push_str("<meta ")
+    out.push_str(attr)
+    out.push_str("=\"")
+    out.push_str(key)
+    out.push_str("\" content=\"")
+    out.push_str(escape_attr(content))
+    out.push_str("\"/>\n")
+}
+
+/// Renders escaped `<title>`, meta description, canonical link, OpenGraph, and Twitter card `<head>` tags.
+pub fn render_seo_head(meta: SeoMeta) -> str {
+    let og_type = if meta.og_type.is_empty() { "website" } else { meta.og_type }
+    let out = std.bytes.Bytes.with_capacity(512u64 + meta.title.len() * 3u64 + meta.description.len() * 3u64)
+    out.push_str("<title>")
+    out.push_str(escape_html(meta.title))
+    out.push_str("</title>\n")
+    seo_push_meta(mut out, "name", "description", meta.description)
+    if meta.noindex {
+        seo_push_meta(mut out, "name", "robots", "noindex, nofollow")
+    }
+    if !meta.canonical_url.is_empty() {
+        let safe_url = sanitize_url(meta.canonical_url)
+        out.push_str("<link rel=\"canonical\" href=\"")
+        out.push_str(escape_attr(safe_url))
+        out.push_str("\"/>\n")
+        seo_push_meta(mut out, "property", "og:url", safe_url)
+    }
+    seo_push_meta(mut out, "property", "og:type", og_type)
+    seo_push_meta(mut out, "property", "og:title", meta.title)
+    seo_push_meta(mut out, "property", "og:description", meta.description)
+    seo_push_meta(mut out, "property", "og:site_name", meta.site_name)
+    if !meta.og_image.is_empty() {
+        let safe_img = sanitize_url(meta.og_image)
+        seo_push_meta(mut out, "property", "og:image", safe_img)
+        seo_push_meta(mut out, "name", "twitter:card", "summary_large_image")
+        seo_push_meta(mut out, "name", "twitter:image", safe_img)
+    } else {
+        seo_push_meta(mut out, "name", "twitter:card", "summary")
+    }
+    seo_push_meta(mut out, "name", "twitter:title", meta.title)
+    seo_push_meta(mut out, "name", "twitter:description", meta.description)
+    bui_bytes_to_str(move out)
+}
+
+priv fn seo_push_json_str(mut out: std.bytes.Bytes, s: str) {
+    let raw: [u8] = s
+    out.push_byte(34u8)
+    let i: u64 = 0u64
+    while i < raw.len() {
+        let b = raw[i]
+        match b {
+            34u8 => out.push_str("\\\"")
+            92u8 => out.push_str("\\\\")
+            10u8 => out.push_str("\\n")
+            13u8 => out.push_str("\\r")
+            9u8 => out.push_str("\\t")
+            60u8 => out.push_str("\\u003c")
+            62u8 => out.push_str("\\u003e")
+            38u8 => out.push_str("\\u0026")
+            _ => if b >= 32u8 { out.push_byte(b) }
+        }
+        i = i + 1u64
+    }
+    out.push_byte(34u8)
+}
+
+/// Renders a `<script type="application/ld+json">` SoftwareApplication block with JSON and `</script>` escaping.
+pub fn render_json_ld_webapp(name: str, description: str, url: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(256u64 + name.len() + description.len() + url.len())
+    out.push_str("<script type=\"application/ld+json\">{\"@context\":\"https://schema.org\",\"@type\":\"SoftwareApplication\",\"name\":")
+    seo_push_json_str(mut out, name)
+    out.push_str(",\"description\":")
+    seo_push_json_str(mut out, description)
+    out.push_str(",\"url\":")
+    seo_push_json_str(mut out, sanitize_url(url))
+    out.push_str("}</script>")
+    bui_bytes_to_str(move out)
+}
+
+/// Renders a valid XML `sitemap.xml` document from `entries`.
+pub fn render_sitemap_xml(entries: [SitemapEntry]) -> str {
+    let out = std.bytes.Bytes.with_capacity(192u64 + entries.len() * 128u64)
+    out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n")
+    let i: u64 = 0u64
+    while i < entries.len() {
+        let e = entries[i]
+        out.push_str("  <url><loc>")
+        out.push_str(escape_html(sanitize_url(e.loc)))
+        out.push_str("</loc>")
+        if !e.lastmod.is_empty() {
+            out.push_str("<lastmod>")
+            out.push_str(escape_html(e.lastmod))
+            out.push_str("</lastmod>")
+        }
+        if !e.changefreq.is_empty() {
+            out.push_str("<changefreq>")
+            out.push_str(escape_html(e.changefreq))
+            out.push_str("</changefreq>")
+        }
+        out.push_str("</url>\n")
+        i = i + 1u64
+    }
+    out.push_str("</urlset>\n")
+    bui_bytes_to_str(move out)
+}
+
+priv fn seo_strip_newlines(s: str) -> str {
+    let raw: [u8] = s
+    let out = std.bytes.Bytes.with_capacity(raw.len())
+    let i: u64 = 0u64
+    while i < raw.len() {
+        let b = raw[i]
+        if b != 10u8 && b != 13u8 {
+            out.push_byte(b)
+        }
+        i = i + 1u64
+    }
+    bui_bytes_to_str(move out)
+}
+
+/// Renders a clean `robots.txt` document with optional `Disallow` paths and `Sitemap` directive.
+pub fn render_robots_txt(sitemap_url: str, disallow: [str]) -> str {
+    let out = std.bytes.Bytes.with_capacity(128u64 + sitemap_url.len() + disallow.len() * 32u64)
+    out.push_str("User-agent: *\n")
+    if disallow.len() == 0u64 {
+        out.push_str("Allow: /\n")
+    } else {
+        let i: u64 = 0u64
+        while i < disallow.len() {
+            out.push_str("Disallow: ")
+            out.push_str(seo_strip_newlines(disallow[i]))
+            out.push_str("\n")
+            i = i + 1u64
+        }
+    }
+    if !sitemap_url.is_empty() {
+        out.push_str("Sitemap: ")
+        out.push_str(seo_strip_newlines(sanitize_url(sitemap_url)))
+        out.push_str("\n")
+    }
+    bui_bytes_to_str(move out)
+}
+
+/// Renders a structured `llms.txt` index describing the site and its key documentation links.
+pub fn render_llms_txt(site_name: str, summary: str, docs: [LlmsDocLink]) -> str {
+    let out = std.bytes.Bytes.with_capacity(256u64 + summary.len() + docs.len() * 96u64)
+    out.push_str("# ")
+    out.push_str(seo_strip_newlines(site_name))
+    out.push_str("\n\n")
+    if !summary.is_empty() {
+        out.push_str("> ")
+        out.push_str(seo_strip_newlines(summary))
+        out.push_str("\n\n")
+    }
+    if docs.len() > 0u64 {
+        out.push_str("## Documentation\n\n")
+        let i: u64 = 0u64
+        while i < docs.len() {
+            let d = docs[i]
+            out.push_str("- [")
+            out.push_str(seo_strip_newlines(d.title))
+            out.push_str("](")
+            out.push_str(seo_strip_newlines(sanitize_url(d.url)))
+            out.push_str(")")
+            if !d.summary.is_empty() {
+                out.push_str(": ")
+                out.push_str(seo_strip_newlines(d.summary))
+            }
+            out.push_str("\n")
+            i = i + 1u64
+        }
+    }
+    bui_bytes_to_str(move out)
+}

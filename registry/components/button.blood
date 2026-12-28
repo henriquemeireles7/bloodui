@@ -1,0 +1,109 @@
+namespace {{NAMESPACE}}
+
+/// Visual emphasis variant for `Button`.
+@derive(Copy, Eq, Show)
+pub enum ButtonVariant {
+    Primary,
+    Secondary,
+    Ghost,
+    Danger,
+}
+
+/// HTML `type` attribute for `Button`. Defaults to `Button` so forms are never submitted accidentally.
+@derive(Copy, Eq, Show)
+pub enum ButtonType {
+    Button,
+    Submit,
+    Reset,
+}
+
+/// Configuration properties for `render_button`.
+@derive(Eq, Show)
+pub struct ButtonProps {
+    pub id: str = ""
+    pub label: str = ""
+    pub variant: ButtonVariant = .Primary
+    pub button_type: ButtonType = .Button
+    pub disabled: bool = false
+    pub busy: bool = false
+    pub busy_lock: bool = false
+    pub disabled_reason: str = ""
+    pub aria_label: str = ""
+    pub name: str = ""
+    pub value: str = ""
+}
+
+priv fn btn_variant_class(v: ButtonVariant) -> str {
+    match v {
+        .Primary => "bui-btn bui-btn--primary"
+        .Secondary => "bui-btn bui-btn--secondary"
+        .Ghost => "bui-btn bui-btn--ghost"
+        .Danger => "bui-btn bui-btn--danger"
+    }
+}
+
+priv fn btn_type_attr(t: ButtonType) -> str {
+    match t {
+        .Button => "button"
+        .Submit => "submit"
+        .Reset => "reset"
+    }
+}
+
+priv fn btn_push_state_attrs(mut out: std.bytes.Bytes, props: ButtonProps, reason_id: str) {
+    if props.busy {
+        out.push_str(" aria-busy=\"true\"")
+    }
+    let off = props.disabled || props.busy || !props.disabled_reason.is_empty()
+    if off {
+        out.push_str(" aria-disabled=\"true\"")
+    }
+    if props.busy_lock {
+        out.push_str(" data-bui-busy-lock=\"true\"")
+    }
+    if !reason_id.is_empty() {
+        out.push_str(" aria-describedby=\"")
+        out.push_str(reason_id)
+        out.push_str("\"")
+    }
+}
+
+/// Renders an accessible button that keeps keyboard focus via `aria-disabled` (never native `disabled`) and supports busy locks and disabled reasons.
+pub fn render_button(props: ButtonProps) -> str {
+    let has_reason = !props.disabled_reason.is_empty()
+    let has_id = !props.id.is_empty()
+    let sid = if has_id { sanitize_id(props.id) } else { "" }
+    let reason_id = if !has_reason {
+        ""
+    } else if has_id {
+        "${sid}-reason"
+    } else {
+        "bui-btn-reason"
+    }
+    let out = std.bytes.Bytes.with_capacity(192u64 + props.label.len() + props.disabled_reason.len())
+    out.push_str("<button type=\"")
+    out.push_str(btn_type_attr(props.button_type))
+    out.push_str("\" class=\"")
+    out.push_str(btn_variant_class(props.variant))
+    out.push_str("\"")
+    if has_id {
+        out.push_str(" id=\"")
+        out.push_str(sid)
+        out.push_str("\"")
+    }
+    bui_push_opt_attr(mut out, "name", props.name)
+    bui_push_opt_attr(mut out, "value", props.value)
+    bui_push_opt_attr(mut out, "aria-label", props.aria_label)
+    btn_push_state_attrs(mut out, props, reason_id)
+    out.push_str(">")
+    out.push_str(escape_html(props.label))
+    out.push_str("</button>")
+    if has_reason {
+        out.push_str("<span id=\"")
+        out.push_str(reason_id)
+        out.push_str("\" class=\"bui-hint\">")
+        out.push_str(escape_html(props.disabled_reason))
+        out.push_str("</span>")
+    }
+    bui_bytes_to_str(move out)
+}

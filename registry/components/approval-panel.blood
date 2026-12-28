@@ -1,0 +1,115 @@
+namespace {{NAMESPACE}}
+
+/// Lifecycle state for `ApprovalPanel`.
+@derive(Copy, Eq, Show)
+pub enum ApprovalStatus {
+    Waiting,
+    Approved,
+    Rejected,
+}
+
+/// Configuration properties for `render_approval_panel`.
+@derive(Eq, Show)
+pub struct ApprovalPanelProps {
+    pub id: str = "approval"
+    pub title: str = ""
+    pub summary: str = ""
+    pub status: ApprovalStatus = .Waiting
+    pub details: Vec<KeyVal> = []
+    pub error: str = ""
+    pub approve_label: str = "Approve"
+    pub reject_label: str = "Reject"
+    pub busy_action: str = ""
+}
+
+priv fn ap_status_meta(status: ApprovalStatus) -> (str, str, Tone) {
+    match status {
+        .Waiting => ("waiting", "Waiting for approval", .Warning)
+        .Approved => ("approved", "Approved", .Success)
+        .Rejected => ("rejected", "Rejected", .Danger)
+    }
+}
+
+priv fn ap_push_details(mut out: std.bytes.Bytes, details: [KeyVal]) {
+    if details.len() == 0u64 {
+        return
+    }
+    out.push_str("<dl class=\"bui-approval-details\">")
+    let i: u64 = 0u64
+    while i < details.len() {
+        let kv = details[i]
+        out.push_str("<div class=\"bui-kv\"><dt>")
+        out.push_str(escape_html(kv.label))
+        out.push_str("</dt><dd>")
+        if kv.value.is_empty() {
+            out.push_str(UNKNOWN_DASH)
+        } else {
+            out.push_str(escape_html(kv.value))
+        }
+        out.push_str("</dd></div>")
+        i = i + 1u64
+    }
+    out.push_str("</dl>")
+}
+
+priv fn ap_push_actions(mut out: std.bytes.Bytes, sid: str, props: ApprovalPanelProps) {
+    let any_busy = !props.busy_action.is_empty()
+    let approve_busy = props.busy_action == "approve"
+    let reject_busy = props.busy_action == "reject"
+    let approve_lbl = if props.approve_label.is_empty() { "Approve" } else { props.approve_label.clone() }
+    let reject_lbl = if props.reject_label.is_empty() { "Reject" } else { props.reject_label.clone() }
+    out.push_str("<div class=\"bui-approval-actions\">")
+    out.push_str(render_button(ButtonProps {
+        id: "${sid}-approve",
+        label: approve_lbl,
+        variant: .Primary,
+        busy: approve_busy,
+        disabled: any_busy && !approve_busy,
+        busy_lock: true,
+    }))
+    out.push_str(render_button(ButtonProps {
+        id: "${sid}-reject",
+        label: reject_lbl,
+        variant: .Danger,
+        busy: reject_busy,
+        disabled: any_busy && !reject_busy,
+        busy_lock: true,
+    }))
+    out.push_str("</div>")
+}
+
+/// Renders an approval decision panel with live status badge, key-value details, alert errors, and busy-locked actions when waiting.
+pub fn render_approval_panel(props: ApprovalPanelProps) -> str {
+    let sid = sanitize_id(props.id)
+    let meta = ap_status_meta(props.status)
+    let out = std.bytes.Bytes.with_capacity(384u64 + props.details.len() * 64u64)
+    out.push_str("<article class=\"bui-approval\" id=\"")
+    out.push_str(sid)
+    out.push_str("\" aria-labelledby=\"")
+    out.push_str(sid)
+    out.push_str("-title\" data-status=\"")
+    out.push_str(meta.0)
+    out.push_str("\"><header class=\"bui-approval-head\"><h3 id=\"")
+    out.push_str(sid)
+    out.push_str("-title\" class=\"bui-approval-title\">")
+    out.push_str(escape_html(props.title))
+    out.push_str("</h3><span role=\"status\">")
+    out.push_str(render_badge(meta.1, meta.2))
+    out.push_str("</span></header>")
+    if !props.summary.is_empty() {
+        out.push_str("<p class=\"bui-approval-summary\">")
+        out.push_str(escape_html(props.summary))
+        out.push_str("</p>")
+    }
+    ap_push_details(mut out, props.details.view_of())
+    if !props.error.is_empty() {
+        out.push_str("<p class=\"bui-error\" role=\"alert\">")
+        out.push_str(escape_html(props.error))
+        out.push_str("</p>")
+    }
+    if props.status == .Waiting {
+        ap_push_actions(mut out, sid, props)
+    }
+    out.push_str("</article>")
+    bui_bytes_to_str(move out)
+}

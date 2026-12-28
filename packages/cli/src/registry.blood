@@ -1,0 +1,363 @@
+namespace bloodui.cli
+
+/// Single registry entry parsed from `registry.json`.
+@derive(std.Json, Eq, Show)
+pub struct RegistryItem {
+    pub name: str = ""
+    pub kind: str = ""
+    pub title: str = ""
+    pub description: str = ""
+    pub deps: Vec<str> = []
+    pub files: Vec<str> = []
+    pub target_file: str = ""
+}
+
+/// Top-level `registry.json` manifest structure.
+@derive(std.Json, Eq, Show)
+pub struct RegistryDoc {
+    pub schema_version: u64 = 1u64
+    pub version: str = "0.1.0"
+    pub repository: str = ""
+    pub items: Vec<RegistryItem> = []
+}
+
+/// Project configuration written by `bloodui init` into `bloodui.json`.
+@derive(std.Json, Eq, Show)
+pub struct ProjectConfig {
+    pub version: str = "0.1.0"
+    pub out: str = "./src/ui"
+    pub r#namespace: str = "ui"
+    pub preset: str = "paper"
+}
+
+/// Structured summary returned by `bloodui init` and `bloodui add`.
+@derive(std.Json, Eq, Show)
+pub struct WriteReport {
+    pub command: str
+    pub out_dir: str
+    pub r#namespace: str
+    pub written: Vec<str>
+    pub skipped: Vec<str>
+}
+
+priv fn file_exists(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => false }
+}
+
+priv fn read_text_opt(path: str) -> Option<str> needs { std.sys.Fs } {
+    try {
+        .Some(std.sys.Fs.read_text(path)?)
+    } catch {
+        std.sys.IoError { .. } => .None
+        std.Malformed { .. } => .None
+    }
+}
+
+/// Returns true when `name` is a single safe basename with no path separators or traversal segments.
+pub fn is_safe_target_file(name: str) -> bool {
+    let raw: [u8] = name
+    let n = raw.len()
+    if n == 0u64 || name == "." || name == ".." || raw[0u64] == 46u8 {
+        return false
+    }
+    let i: u64 = 0u64
+    while i < n {
+        let b = raw[i]
+        if b == 47u8 || b == 92u8 || b == 0u8 {
+            return false
+        }
+        i = i + 1u64
+    }
+    !name.contains("..")
+}
+
+/// Returns true when a registry relative source path stays strictly inside the registry root.
+pub fn is_safe_rel_path(rel: str) -> bool {
+    let raw: [u8] = rel
+    let n = raw.len()
+    if n == 0u64 || raw[0u64] == 47u8 || raw[0u64] == 92u8 {
+        return false
+    }
+    let i: u64 = 0u64
+    while i < n {
+        if raw[i] == 92u8 || raw[i] == 0u8 {
+            return false
+        }
+        i = i + 1u64
+    }
+    !rel.contains("..")
+}
+
+priv fn is_ident_start(b: u8) -> bool {
+    (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 95u8
+}
+
+priv fn is_ident_cont(b: u8) -> bool {
+    is_ident_start(b) || (b >= 48u8 && b <= 57u8)
+}
+
+/// Validates a Blood namespace identifier (e.g. `ui`, `fresh_app`, `my_app.ui`).
+pub fn is_valid_namespace(ns: str) -> bool {
+    let raw: [u8] = ns
+    let n = raw.len()
+    if n == 0u64 || !is_ident_start(raw[0u64]) || raw[n - 1u64] == 46u8 {
+        return false
+    }
+    let expect_start = false
+    let i: u64 = 1u64
+    while i < n {
+        let b = raw[i]
+        if b == 46u8 {
+            if expect_start {
+                return false
+            }
+            expect_start = true
+        } else if expect_start {
+            if !is_ident_start(b) {
+                return false
+            }
+            expect_start = false
+        } else if !is_ident_cont(b) {
+            return false
+        }
+        i = i + 1u64
+    }
+    !expect_start
+}
+
+priv fn bytes_match_at(hay: [u8], pos: u64, needle: [u8]) -> bool {
+    let m = needle.len()
+    if pos + m > hay.len() {
+        return false
+    }
+    let j: u64 = 0u64
+    while j < m {
+        if hay[pos + j] != needle[j] {
+            return false
+        }
+        j = j + 1u64
+    }
+    true
+}
+
+/// Replaces every exact occurrence of `needle` inside `input` with `replacement`.
+pub fn replace_all_str(input: str, needle: str, replacement: str) -> str {
+    let hay: [u8] = input
+    let pat: [u8] = needle
+    let n = hay.len()
+    let m = pat.len()
+    if m == 0u64 || n < m {
+        return input.clone()
+    }
+    let out = std.bytes.Bytes.with_capacity(n + 32u64)
+    let i: u64 = 0u64
+    while i < n {
+        if bytes_match_at(hay, i, pat) {
+            out.push_str(replacement)
+            i = i + m
+        } else {
+            out.push_byte(hay[i])
+            i = i + 1u64
+        }
+    }
+    cli_bytes_to_str(move out)
+}
+
+priv fn strip_registry_suffix(path: str) -> (str, str) {
+    let suffix = "/registry.json"
+    if path == "registry.json" {
+        return (".", "registry.json")
+    }
+    if path.len() > suffix.len() {
+        let cut = path.len() - suffix.len()
+        if path[cut..path.len()] == suffix {
+            return (path[0u64..cut].clone(), path.clone())
+        }
+    }
+    (path.clone(), std.path.join(path, "registry.json"))
+}
+
+priv fn locate_registry(explicit_dir: str) -> Result<(str, str), str> needs { std.sys.Fs, std.sys.Env } {
+    if !explicit_dir.is_empty() {
+        let (base, manifest) = strip_registry_suffix(explicit_dir)
+        if file_exists(manifest) {
+            return .Ok((base, manifest))
+        }
+        return .Err("registry.json not found at '${manifest}'")
+    }
+    let env_dir = std.sys.Env.var_non_empty("BLOODUI_REGISTRY") ?? ""
+    if !env_dir.is_empty() {
+        let (base, manifest) = strip_registry_suffix(env_dir)
+        if file_exists(manifest) {
+            return .Ok((base, manifest))
+        }
+        return .Err("BLOODUI_REGISTRY does not contain registry.json at '${manifest}'")
+    }
+    let probes: Vec<str> = [".", "..", "../..", "../../.."]
+    let i: u64 = 0u64
+    while i < probes.len() {
+        let cand = std.path.join(probes[i], "registry.json")
+        if file_exists(cand) {
+            return .Ok((probes[i].clone(), cand))
+        }
+        i = i + 1u64
+    }
+    .Err("could not locate registry.json (pass --registry <dir> or set BLOODUI_REGISTRY)")
+}
+
+/// Loads and decodes `registry.json`, returning `(base_dir, doc)`.
+pub fn load_registry(explicit_dir: str) -> Result<(str, RegistryDoc), str> needs { std.sys.Fs, std.sys.Env } {
+    let located = locate_registry(explicit_dir)
+    match located {
+        .Err(e) => .Err(e)
+        .Ok((base, manifest)) => {
+            match read_text_opt(manifest) {
+                .None => .Err("failed to read '${manifest}'")
+                .Some(raw) => {
+                    try {
+                        let doc = std.json.decode<RegistryDoc>(raw)?
+                        .Ok((base, doc))
+                    } catch {
+                        std.json.Bad { .. } => .Err("invalid JSON in '${manifest}'")
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn find_item(items: [RegistryItem], name: str) -> Option<RegistryItem> {
+    let i: u64 = 0u64
+    while i < items.len() {
+        if items[i].name == name {
+            return .Some(items[i].clone())
+        }
+        i = i + 1u64
+    }
+    .None
+}
+
+priv fn list_contains_str(list: [str], val: str) -> bool {
+    let i: u64 = 0u64
+    while i < list.len() {
+        if list[i] == val {
+            return true
+        }
+        i = i + 1u64
+    }
+    false
+}
+
+priv fn resolve_visit(
+    all: [RegistryItem],
+    name: str,
+    mut visiting: Vec<str>,
+    mut visited: Vec<str>,
+    mut ordered: Vec<RegistryItem>,
+) -> Result<(), str> {
+    if list_contains_str(visited.view_of(), name) {
+        return .Ok(())
+    }
+    if list_contains_str(visiting.view_of(), name) {
+        return .Err("cyclic dependency detected in registry involving '${name}'")
+    }
+    let found = find_item(all, name)
+    match found {
+        .None => .Err("unknown registry item '${name}' (run 'bloodui list' to see available items)")
+        .Some(item) => {
+            visiting.push(name.clone())
+            let i: u64 = 0u64
+            while i < item.deps.len() {
+                match resolve_visit(all, item.deps[i], mut visiting, mut visited, mut ordered) {
+                    .Err(e) => { return .Err(e) }
+                    .Ok(_) => {}
+                }
+                i = i + 1u64
+            }
+            visited.push(name.clone())
+            ordered.push(item)
+            .Ok(())
+        }
+    }
+}
+
+/// Resolves transitive registry dependencies in deterministic topological order with zero duplicates.
+pub fn resolve_dependencies(all: [RegistryItem], requested: [str]) -> Result<Vec<RegistryItem>, str> {
+    let visiting: Vec<str> = []
+    let visited: Vec<str> = []
+    let ordered: Vec<RegistryItem> = []
+    let i: u64 = 0u64
+    while i < requested.len() {
+        match resolve_visit(all, requested[i], mut visiting, mut visited, mut ordered) {
+            .Err(e) => { return .Err(e) }
+            .Ok(_) => {}
+        }
+        i = i + 1u64
+    }
+    .Ok(ordered)
+}
+
+priv fn write_item_file(
+    base_dir: str,
+    out_dir: str,
+    ns: str,
+    item: RegistryItem,
+    force: bool,
+    mut written: Vec<str>,
+    mut skipped: Vec<str>,
+) -> Result<(), str> needs { std.sys.Fs } {
+    if !is_safe_target_file(item.target_file) {
+        return .Err("unsafe target_file '${item.target_file}' in registry item '${item.name}'")
+    }
+    if item.files.len() == 0u64 {
+        return .Err("registry item '${item.name}' has no source files")
+    }
+    let rel_src = item.files[0u64]
+    if !is_safe_rel_path(rel_src) {
+        return .Err("unsafe source path '${rel_src}' in registry item '${item.name}'")
+    }
+    let dest = std.path.join(out_dir, item.target_file)
+    if file_exists(dest) && !force {
+        skipped.push(item.target_file.clone())
+        return .Ok(())
+    }
+    let src_path = std.path.join(base_dir, rel_src)
+    let raw = match read_text_opt(src_path) {
+        .Some(s) => s
+        .None => { return .Err("failed to read template '${src_path}'") }
+    }
+    let rendered = replace_all_str(raw, "{{NAMESPACE}}", ns)
+    try {
+        std.sys.write_text(dest, rendered)?
+    } catch {
+        std.sys.IoError { .. } => { return .Err("failed to write '${dest}'") }
+    }
+    written.push(item.target_file.clone())
+    .Ok(())
+}
+
+priv fn write_resolved_items(
+    base_dir: str,
+    out_dir: str,
+    ns: str,
+    items: [RegistryItem],
+    force: bool,
+) -> Result<(Vec<str>, Vec<str>), str> needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.make_dir_all(out_dir)?
+    } catch {
+        std.sys.IoError { .. } => { return .Err("failed to create output directory '${out_dir}'") }
+    }
+    let written: Vec<str> = []
+    let skipped: Vec<str> = []
+    let i: u64 = 0u64
+    while i < items.len() {
+        match write_item_file(base_dir, out_dir, ns, items[i], force, mut written, mut skipped) {
+            .Err(e) => { return .Err(e) }
+            .Ok(_) => {}
+        }
+        i = i + 1u64
+    }
+    .Ok((written, skipped))
+}
+

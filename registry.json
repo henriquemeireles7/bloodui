@@ -1,0 +1,286 @@
+{
+  "schema_version": 1,
+  "version": "0.1.0",
+  "repository": "https://github.com/henriquemeireles7/bloodui",
+  "items": [
+    {
+      "name": "escape",
+      "kind": "lib",
+      "title": "Escape & Core Helpers",
+      "description": "Zero-copy HTML/attribute escaper, safe URL/ID sanitizer, semantic Tone/HeadingLevel/KeyVal types, and UNKNOWN_DASH constant.",
+      "deps": [],
+      "files": ["registry/lib/escape.blood"],
+      "target_file": "escape.blood"
+    },
+    {
+      "name": "tokens",
+      "kind": "theme",
+      "title": "Theme Tokens & Base CSS",
+      "description": "WCAG 2.2 AA verified light/dark CSS tokens, Paper/Obsidian/Forest starter presets, CSS sanitizer, and responsive .bui-* stylesheet.",
+      "deps": [],
+      "files": ["registry/themes/tokens.blood"],
+      "target_file": "tokens.blood"
+    },
+    {
+      "name": "button",
+      "kind": "component",
+      "title": "Button",
+      "description": "Accessible button with Primary/Secondary/Ghost/Danger variants, aria-disabled focus retention, double-click busy lock, and disabled reasons.",
+      "deps": ["escape", "tokens"],
+      "files": ["registry/components/button.blood"],
+      "target_file": "button.blood"
+    },
+    {
+      "name": "badge",
+      "kind": "component",
+      "title": "Badge",
+      "description": "Semantic pill badge with XSS-escaped text and data-tone styling hook.",
+      "deps": ["escape", "tokens"],
+      "files": ["registry/components/badge.blood"],
+      "target_file": "badge.blood"
+    },
+    {
+      "name": "card",
+      "kind": "component",
+      "title": "Card",
+      "description": "Semantic article/section/div card surface with escaped heading and trusted body slot.",
+      "deps": ["escape", "tokens"],
+      "files": ["registry/components/card.blood"],
+      "target_file": "card.blood"
+    },
+    {
+      "name": "avatar",
+      "kind": "component",
+      "title": "Avatar",
+      "description": "Avatar with UTF-8 safe initials fallback, sanitized image URL, and decorative or role=img accessibility semantics.",
+      "deps": ["escape", "tokens"],
+      "files": ["registry/components/avatar.blood"],
+      "target_file": "avatar.blood"
+    },
+    {
+      "name": "alert",
+      "kind": "component",
+      "title": "Alert",
+      "description": "Inline alert banner mapping Info/Success to role=status and Warning/Danger to role=alert.",
+      "deps": ["escape", "tokens"],
+      "files": ["registry/components/alert.blood"],
+      "target_file": "alert.blood"
+    },
+    {
+      "name": "empty-state",
+      "kind": "component",
+      "title": "Empty State",
+      "description": "Empty, loading, and error state container with configurable heading level and live-region announcements.",
+      "deps": ["escape", "tokens"],
+      "files": ["registry/components/empty-state.blood"],
+      "target_file": "empty-state.blood"
+    },
+    {
+      "name": "form-field",
+      "kind": "component",
+      "title": "Form Field",
+      "description": "Accessible text input and textarea fields with label wiring, hint/error aria-describedby, and shared field helpers.",
+      "deps": ["escape", "tokens"],
+      "files": ["registry/components/form-field.blood"],
+      "target_file": "form-field.blood"
+    },
+    {
+      "name": "select",
+      "kind": "component",
+      "title": "Select",
+      "description": "Accessible native select control with escaped options, selected/disabled flags, and hint/error wiring.",
+      "deps": ["escape", "tokens", "form-field"],
+      "files": ["registry/components/select.blood"],
+      "target_file": "select.blood"
+    },
+    {
+      "name": "contact-field",
+      "kind": "component",
+      "title": "Contact Field",
+      "description": "Email and phone input locking type, inputmode, autocomplete, spellcheck=false, and autocapitalize=none by semantic purpose.",
+      "deps": ["escape", "tokens", "form-field"],
+      "files": ["registry/components/contact-field.blood"],
+      "target_file": "contact-field.blood"
+    },
+    {
+      "name": "code-input",
+      "kind": "component",
+      "title": "Code Input (OTP)",
+      "description": "Numeric one-time verification code input with digit cleaner, inputmode=numeric, and autocomplete=one-time-code.",
+      "deps": ["escape", "tokens", "form-field"],
+      "files": ["registry/components/code-input.blood"],
+      "target_file": "code-input.blood"
+    },
+    {
+      "name": "money-input",
+      "kind": "component",
+      "title": "Money Input",
+      "description": "Decimal currency input with visual currency prefix, safe cents formatter (unknown never zero), and error wiring.",
+      "deps": ["escape", "tokens", "form-field"],
+      "files": ["registry/components/money-input.blood"],
+      "target_file": "money-input.blood"
+    },
+    {
+      "name": "dialog",
+      "kind": "component",
+      "title": "Dialog",
+      "description": "Accessible modal dialog and mobile sheet with aria-modal, aria-labelledby, and named close button last in DOM order.",
+      "deps": ["escape", "tokens"],
+      "files": ["registry/components/dialog.blood"],
+      "target_file": "dialog.blood"
+    },
+    {
+      "name": "tabs",
+      "kind": "component",
+      "title": "Tabs",
+      "description": "Accessible tablist with roving tabindex, Arrow/Home/End key helper, and mounted panels.",
+      "deps": ["escape", "tokens"],
+      "files": ["registry/components/tabs.blood"],
+      "target_file": "tabs.blood"
+    },
+    {
+      "name": "accordion",
+      "kind": "component",
+      "title": "Accordion",
+      "description": "Collapsible accordion with aria-expanded, aria-controls, region panels, and sanitized IDs.",
+      "deps": ["escape", "tokens"],
+      "files": ["registry/components/accordion.blood"],
+      "target_file": "accordion.blood"
+    },
+    {
+      "name": "menu",
+      "kind": "component",
+      "title": "Menu",
+      "description": "Dropdown menu trigger and role=menu list with separator, danger tone, and aria-disabled support.",
+      "deps": ["escape", "tokens"],
+      "files": ["registry/components/menu.blood"],
+      "target_file": "menu.blood"
+    },
+    {
+      "name": "toast",
+      "kind": "component",
+      "title": "Toast",
+      "description": "Persistent alert/status toast live region with MAX_TOASTS cap that protects danger toasts during eviction.",
+      "deps": ["escape", "tokens"],
+      "files": ["registry/components/toast.blood"],
+      "target_file": "toast.blood"
+    },
+    {
+      "name": "data-table",
+      "kind": "component",
+      "title": "Data Table",
+      "description": "Accessible responsive data table with caption, scope=col, aria-sort, numeric alignment, and UNKNOWN_DASH empty cells.",
+      "deps": ["escape", "tokens"],
+      "files": ["registry/components/data-table.blood"],
+      "target_file": "data-table.blood"
+    },
+    {
+      "name": "plan-picker",
+      "kind": "component",
+      "title": "Plan Picker",
+      "description": "Accessible radio pricing fieldset with safe test_mode=true default, clear total charge, and terms disclosure.",
+      "deps": ["escape", "tokens", "badge"],
+      "files": ["registry/components/plan-picker.blood"],
+      "target_file": "plan-picker.blood"
+    },
+    {
+      "name": "approval-panel",
+      "kind": "component",
+      "title": "Approval Panel",
+      "description": "Human-in-the-loop approval card with status badge, key-value details, alert errors, and busy-locked Approve/Reject actions.",
+      "deps": ["escape", "tokens", "button", "badge"],
+      "files": ["registry/components/approval-panel.blood"],
+      "target_file": "approval-panel.blood"
+    },
+    {
+      "name": "navbar",
+      "kind": "section",
+      "title": "Navbar",
+      "description": "Sticky site header with skip-to-content link, brand link, primary nav with aria-current, and optional primary CTA.",
+      "deps": ["escape", "tokens"],
+      "files": ["registry/sections/navbar.blood"],
+      "target_file": "navbar.blood"
+    },
+    {
+      "name": "hero",
+      "kind": "section",
+      "title": "Hero",
+      "description": "Product-led hero section with optional eyebrow badge, h1 headline, lead copy, and sanitized CTA links.",
+      "deps": ["escape", "tokens", "badge"],
+      "files": ["registry/sections/hero.blood"],
+      "target_file": "hero.blood"
+    },
+    {
+      "name": "benchmark-strip",
+      "kind": "section",
+      "title": "Benchmark Strip",
+      "description": "Responsive metrics and benchmark strip enforcing unknown-never-zero formatting for unmeasured slots.",
+      "deps": ["escape", "tokens"],
+      "files": ["registry/sections/benchmark-strip.blood"],
+      "target_file": "benchmark-strip.blood"
+    },
+    {
+      "name": "feature-split",
+      "kind": "section",
+      "title": "Feature Split",
+      "description": "Two-column responsive feature split with reversible media slot, bullets, and optional CTA.",
+      "deps": ["escape", "tokens"],
+      "files": ["registry/sections/feature-split.blood"],
+      "target_file": "feature-split.blood"
+    },
+    {
+      "name": "pricing-grid",
+      "kind": "section",
+      "title": "Pricing Grid",
+      "description": "Responsive marketing pricing grid with test_mode=true safety lock, disclosure banner, and clear terms.",
+      "deps": ["escape", "tokens", "badge"],
+      "files": ["registry/sections/pricing-grid.blood"],
+      "target_file": "pricing-grid.blood"
+    },
+    {
+      "name": "faq",
+      "kind": "section",
+      "title": "FAQ",
+      "description": "Zero-JS accessible FAQ section built with native HTML details and summary elements.",
+      "deps": ["escape", "tokens"],
+      "files": ["registry/sections/faq.blood"],
+      "target_file": "faq.blood"
+    },
+    {
+      "name": "docs-shell",
+      "kind": "section",
+      "title": "Docs Shell",
+      "description": "Responsive documentation layout with grouped sticky sidebar navigation, prose main region, and prev/next pagination.",
+      "deps": ["escape", "tokens"],
+      "files": ["registry/sections/docs-shell.blood"],
+      "target_file": "docs-shell.blood"
+    },
+    {
+      "name": "markdown",
+      "kind": "section",
+      "title": "Markdown Renderer",
+      "description": "Safe pure-Blood Markdown-to-HTML renderer with headings, fenced code blocks, lists, quotes, inline formatting, and zero raw HTML passthrough.",
+      "deps": ["escape", "tokens"],
+      "files": ["registry/sections/markdown.blood"],
+      "target_file": "markdown.blood"
+    },
+    {
+      "name": "seo",
+      "kind": "section",
+      "title": "SEO & Discovery",
+      "description": "OpenGraph/Twitter meta tags, JSON-LD SoftwareApplication emitter, sitemap.xml, robots.txt, and llms.txt generators.",
+      "deps": ["escape"],
+      "files": ["registry/sections/seo.blood"],
+      "target_file": "seo.blood"
+    },
+    {
+      "name": "waitlist-legal",
+      "kind": "section",
+      "title": "Waitlist & Legal Footer",
+      "description": "Accessible waitlist signup form with privacy notice and multi-column legal footer with sanitized links.",
+      "deps": ["escape", "tokens"],
+      "files": ["registry/sections/waitlist-legal.blood"],
+      "target_file": "waitlist-legal.blood"
+    }
+  ]
+}

@@ -1,0 +1,94 @@
+namespace bloodui.wasm
+
+/// Exported ABI version (`1`).
+@export("bui_abi_version")
+pub fn bui_abi_version() -> i32 {
+    arena_abi_version()
+}
+
+/// Exported WCAG 2.2 contrast ratio scaled by 100 (`[100, 2100]`).
+@export("bui_contrast_ratio_x100")
+pub fn bui_contrast_ratio_x100(fg_rgb: u32, bg_rgb: u32) -> i32 {
+    arena_contrast_ratio_x100(fg_rgb, bg_rgb)
+}
+
+/// Exported WCAG 2.2 compliance tier (`3`=AAA, `2`=AA Normal, `1`=AA Large, `0`=Fail).
+@export("bui_wcag_level")
+pub fn bui_wcag_level(fg_rgb: u32, bg_rgb: u32) -> i32 {
+    arena_wcag_level(fg_rgb, bg_rgb)
+}
+
+/// Exported ink selector returning `#FFFFFF` or `#111318` for highest contrast on `bg_rgb`.
+@export("bui_pick_ink_rgb")
+pub fn bui_pick_ink_rgb(bg_rgb: u32) -> u32 {
+    arena_pick_ink_rgb(bg_rgb)
+}
+
+/// Exported zero-alloc HTML escaper writing into caller-provided `dst`.
+@export("bui_escape_html")
+pub fn bui_escape_html(src: [u8], mut dst: [u8]) -> i32 {
+    arena_escape_html(src, mut dst)
+}
+
+/// Exported zero-alloc URL sanitizer writing into caller-provided `dst`.
+@export("bui_sanitize_url")
+pub fn bui_sanitize_url(src: [u8], mut dst: [u8]) -> i32 {
+    arena_sanitize_url(src, mut dst)
+}
+
+/// Exported zero-alloc HTML ID sanitizer writing into caller-provided `dst`.
+@export("bui_sanitize_id")
+pub fn bui_sanitize_id(src: [u8], mut dst: [u8]) -> i32 {
+    arena_sanitize_id(src, mut dst)
+}
+
+/// Exported zero-alloc accessible `<button>` renderer writing into caller-provided `dst`.
+@export("bui_render_button")
+pub fn bui_render_button(
+    id: [u8],
+    label: [u8],
+    variant: i32,
+    busy_lock: i32,
+    disabled: i32,
+    mut dst: [u8],
+) -> i32 {
+    arena_render_button(id, label, variant, busy_lock, disabled, mut dst)
+}
+
+/// Exported zero-alloc `<span class="bui-badge">` renderer writing into caller-provided `dst`.
+@export("bui_render_badge")
+pub fn bui_render_badge(label: [u8], tone: i32, mut dst: [u8]) -> i32 {
+    arena_render_badge(label, tone, mut dst)
+}
+
+/// Exported zero-alloc `<div class="bui-alert">` renderer writing into caller-provided `dst`.
+@export("bui_render_alert")
+pub fn bui_render_alert(title: [u8], msg: [u8], tone: i32, mut dst: [u8]) -> i32 {
+    arena_render_alert(title, msg, tone, mut dst)
+}
+
+/// Exported zero-alloc `<section class="bui-card">` renderer writing into caller-provided `dst`.
+@export("bui_render_card")
+pub fn bui_render_card(heading: [u8], body: [u8], tone: i32, mut dst: [u8]) -> i32 {
+    arena_render_card(heading, body, tone, mut dst)
+}
+
+/// Exported zero-alloc accessible anchored popover renderer writing into caller-provided `dst`.
+@export("bui_render_popover")
+pub fn bui_render_popover(
+    id: [u8],
+    trigger: [u8],
+    title: [u8],
+    body: [u8],
+    placement: i32,
+    open: i32,
+    mut dst: [u8],
+) -> i32 {
+    arena_render_popover(id, trigger, title, body, placement, open, mut dst)
+}
+
+/// Exported zero-alloc semantic `--bui-*` CSS variable emitter writing into caller-provided `dst`.
+@export("bui_render_theme_vars")
+pub fn bui_render_theme_vars(preset_id: i32, mode: i32, mut dst: [u8]) -> i32 {
+    arena_render_theme_vars(preset_id, mode, mut dst)
+}

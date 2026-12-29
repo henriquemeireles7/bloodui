@@ -1,0 +1,223 @@
+namespace bloodui.site
+
+/// Configuration for rendering accessible Privacy Policy and Terms of Service articles.
+@derive(Eq, Show)
+pub struct LegalDocConfig {
+    pub app_name: str
+    pub company_name: str
+    pub contact_email: str
+    pub effective_date: str
+}
+
+/// Configuration for rendering a zero-dark-pattern cookie consent banner.
+@derive(Eq, Show)
+pub struct ConsentBannerConfig {
+    pub privacy_url: str = "/privacy"
+    pub action_url: str = "/api/privacy/consent"
+}
+
+priv fn push_legal_escaped_trimmed(mut out: std.bytes.Bytes, s: str) {
+    let raw: [u8] = s
+    let bounds = trim_ascii_bounds(raw)
+    if bounds.0 < bounds.1 {
+        bloodui.core.push_escaped_html(mut out, s[bounds.0..bounds.1])
+    }
+}
+
+@inline(always)
+priv fn is_safe_legal_url_byte(b: u8) -> bool {
+    (b >= 45u8 && b <= 57u8)
+        || (b >= 65u8 && b <= 90u8)
+        || (b >= 97u8 && b <= 122u8)
+        || b == 95u8
+        || b == 126u8
+        || b == 35u8
+        || b == 63u8
+        || b == 61u8
+        || b == 38u8
+        || b == 58u8
+}
+
+priv fn is_valid_legal_url_span(raw: [u8], lo: u64, hi: u64) -> bool {
+    let len = hi - lo
+    if len == 0u64 || len > 256u64 {
+        return false
+    }
+    let ok_rel = raw[lo] == 47u8 && (len == 1u64 || raw[lo + 1u64] != 47u8)
+    let ok_https = len > 8u64
+        && raw[lo] == 104u8
+        && raw[lo + 1u64] == 116u8
+        && raw[lo + 2u64] == 116u8
+        && raw[lo + 3u64] == 112u8
+        && raw[lo + 4u64] == 115u8
+        && raw[lo + 5u64] == 58u8
+        && raw[lo + 6u64] == 47u8
+        && raw[lo + 7u64] == 47u8
+    if !ok_rel && !ok_https {
+        return false
+    }
+    let prev_dot = false
+    let i = lo
+    while i < hi {
+        let b = raw[i]
+        if !is_safe_legal_url_byte(b) {
+            return false
+        }
+        if b == 46u8 && prev_dot {
+            return false
+        }
+        prev_dot = b == 46u8
+        i = i + 1u64
+    }
+    true
+}
+
+priv fn push_validated_legal_url(mut out: std.bytes.Bytes, url: str, fallback: str) {
+    let raw: [u8] = url
+    let bounds = trim_ascii_bounds(raw)
+    if is_valid_legal_url_span(raw, bounds.0, bounds.1) {
+        bloodui.core.push_escaped_attr(mut out, url[bounds.0..bounds.1])
+    } else {
+        out.push_str(fallback)
+    }
+}
+
+@inline(always)
+priv fn is_safe_mailto_byte(b: u8) -> bool {
+    (b >= 48u8 && b <= 57u8)
+        || (b >= 65u8 && b <= 90u8)
+        || (b >= 97u8 && b <= 122u8)
+        || b == 64u8
+        || b == 46u8
+        || b == 45u8
+        || b == 95u8
+        || b == 43u8
+}
+
+priv fn is_safe_mailto_span(raw: [u8], lo: u64, hi: u64) -> bool {
+    let len = hi - lo
+    if len < 5u64 || len > 254u64 {
+        return false
+    }
+    let at_count: u64 = 0u64
+    let at_pos = lo
+    let domain_dot = false
+    let prev_dot = false
+    let i = lo
+    while i < hi {
+        let b = raw[i]
+        if !is_safe_mailto_byte(b) {
+            return false
+        }
+        if b == 46u8 && prev_dot {
+            return false
+        }
+        if b == 64u8 {
+            at_count = at_count + 1u64
+            at_pos = i
+        } else if at_count == 1u64 && b == 46u8 {
+            domain_dot = true
+        }
+        prev_dot = b == 46u8
+        i = i + 1u64
+    }
+    at_count == 1u64
+        && at_pos > lo
+        && at_pos + 3u64 < hi
+        && domain_dot
+        && raw[at_pos + 1u64] != 46u8
+        && raw[hi - 1u64] != 46u8
+}
+
+priv fn push_legal_contact_link(mut out: std.bytes.Bytes, contact_email: str) {
+    let raw: [u8] = contact_email
+    let bounds = trim_ascii_bounds(raw)
+    if is_safe_mailto_span(raw, bounds.0, bounds.1) {
+        out.push_str("<a href=\"mailto:")
+        out.push_bytes(raw[bounds.0..bounds.1])
+        out.push_str("\">")
+        out.push_bytes(raw[bounds.0..bounds.1])
+        out.push_str("</a>")
+    } else {
+        out.push_str("<span>")
+        if bounds.0 < bounds.1 {
+            bloodui.core.push_escaped_html(mut out, contact_email[bounds.0..bounds.1])
+        }
+        out.push_str("</span>")
+    }
+}
+
+priv fn push_legal_doc_header(
+    mut out: std.bytes.Bytes,
+    title_id: str,
+    heading: str,
+    role_label: str,
+    cfg: LegalDocConfig,
+) {
+    out.push_str("<article class=\"bui-legal\" aria-labelledby=\"")
+    out.push_str(title_id)
+    out.push_str("\"><header><h1 id=\"")
+    out.push_str(title_id)
+    out.push_str("\">")
+    out.push_str(heading)
+    out.push_str(" &mdash; ")
+    push_legal_escaped_trimmed(mut out, cfg.app_name)
+    out.push_str("</h1><p class=\"bui-legal-meta\">")
+    out.push_str(role_label)
+    out.push_str(": ")
+    push_legal_escaped_trimmed(mut out, cfg.company_name)
+    out.push_str(" &middot; Effective: <time>")
+    push_legal_escaped_trimmed(mut out, cfg.effective_date)
+    out.push_str("</time></p></header>")
+}
+
+/// Renders an accessible, XSS-escaped GDPR/LGPD-compliant Privacy Policy HTML article
+/// styled with `.bui-legal` tokens for WCAG 2.2 AA light/dark parity.
+pub fn render_privacy_policy_html(cfg: LegalDocConfig) -> str {
+    let cap = 1792u64 + cfg.app_name.len() * 3u64 + cfg.company_name.len() * 2u64 + cfg.contact_email.len() * 2u64
+    let out = std.bytes.Bytes.with_capacity(cap)
+    push_legal_doc_header(mut out, "bui-privacy-title", "Privacy Policy", "Controller", cfg)
+    out.push_str("<section><h2>1. Data We Collect</h2><p>")
+    push_legal_escaped_trimmed(mut out, cfg.company_name)
+    out.push_str(" processes only the minimum account, workspace, billing metadata, and security telemetry required to operate ")
+    push_legal_escaped_trimmed(mut out, cfg.app_name)
+    out.push_str(". Credentials, magic-link tokens, and API keys are stored strictly as cryptographic hashes.</p></section><section><h2>2. Legal Bases (GDPR &amp; LGPD)</h2><ul><li><strong>Contract performance:</strong> account authentication, workspace administration, and core service delivery.</li><li><strong>Consent:</strong> optional product analytics cookies and communications, revocable at any time.</li><li><strong>Legal obligation &amp; security:</strong> fraud prevention, billing records, and audit trails.</li></ul></section><section><h2>3. Your Privacy Rights</h2><p>Under the EU/UK GDPR, Brazil LGPD, and applicable privacy laws, you may request portable data export, correction, consent withdrawal, or permanent erasure (&ldquo;Right to be Forgotten&rdquo;) with a verifiable cryptographic erasure receipt.</p></section><section><h2>4. Cookies &amp; Attribution</h2><p>Essential cookies keep you signed in and protect against cross-site request forgery. Optional analytics cookies are disabled unless you explicitly choose Accept Analytics.</p></section><section><h2>5. Retention, Security &amp; Contact</h2><p>Data is encrypted in transit and in offsite backups. For privacy inquiries or rights requests, contact ")
+    push_legal_contact_link(mut out, cfg.contact_email)
+    out.push_str(".</p></section></article>")
+    bytes_to_str(move out)
+}
+
+/// Renders an accessible, XSS-escaped Terms of Service HTML article
+/// styled with `.bui-legal` tokens for WCAG 2.2 AA light/dark parity.
+pub fn render_terms_html(cfg: LegalDocConfig) -> str {
+    let cap = 1664u64 + cfg.app_name.len() * 3u64 + cfg.company_name.len() * 3u64 + cfg.contact_email.len() * 2u64
+    let out = std.bytes.Bytes.with_capacity(cap)
+    push_legal_doc_header(mut out, "bui-terms-title", "Terms of Service", "Provider", cfg)
+    out.push_str("<section><h2>1. Agreement to Terms</h2><p>By accessing or using ")
+    push_legal_escaped_trimmed(mut out, cfg.app_name)
+    out.push_str(", you agree to these Terms with ")
+    push_legal_escaped_trimmed(mut out, cfg.company_name)
+    out.push_str(". If you use the service on behalf of an organization, you confirm authority to bind that organization.</p></section><section><h2>2. Accounts &amp; Acceptable Use</h2><p>You are responsible for safeguarding access credentials and API keys. You must not abuse rate limits, attempt unauthorized cross-tenant access, or violate applicable law.</p></section><section><h2>3. Subscriptions, Billing &amp; Cancellation</h2><p>Paid plans renew according to the cycle shown at checkout and may be cancelled at any time before the next renewal period. Refunds follow applicable consumer law and published policy.</p></section><section><h2>4. Intellectual Property &amp; Data Ownership</h2><p>You retain full ownership of the content and data you upload to ")
+    push_legal_escaped_trimmed(mut out, cfg.app_name)
+    out.push_str(". ")
+    push_legal_escaped_trimmed(mut out, cfg.company_name)
+    out.push_str(" retains ownership of the software, brand, and platform infrastructure.</p></section><section><h2>5. Warranties, Liability &amp; Contact</h2><p>The service is provided &ldquo;as is&rdquo; to the maximum extent permitted by law. Questions regarding these Terms may be directed to ")
+    push_legal_contact_link(mut out, cfg.contact_email)
+    out.push_str(".</p></section></article>")
+    bytes_to_str(move out)
+}
+
+/// Renders a compact, accessible, zero-dark-pattern cookie consent banner.
+/// Strictly CSP-safe: emits ZERO inline `<script>` tags and ZERO `on*=` event handlers.
+/// All three choices (`Reject All`, `Essential Only`, `Accept Analytics`) carry equal
+/// visual weight and 44px minimum tap targets.
+pub fn render_consent_banner_html(cfg: ConsentBannerConfig) -> str {
+    let cap = 768u64 + cfg.privacy_url.len() + cfg.action_url.len()
+    let out = std.bytes.Bytes.with_capacity(cap)
+    out.push_str("<aside class=\"bui-consent-banner\" role=\"region\" aria-label=\"Cookie preferences\" data-bui-consent-banner><p class=\"bui-consent-copy\">We use essential cookies to keep your session secure and optional analytics cookies only if you allow them. Read our <a href=\"")
+    push_validated_legal_url(mut out, cfg.privacy_url, "/privacy")
+    out.push_str("\">Privacy Policy</a>.</p><form class=\"bui-consent-actions\" method=\"post\" action=\"")
+    push_validated_legal_url(mut out, cfg.action_url, "/api/privacy/consent")
+    out.push_str("\" data-bui-consent-form><button type=\"submit\" name=\"choice\" value=\"reject\" class=\"bui-btn bui-mo-press\" data-bui-consent=\"reject\">Reject All</button><button type=\"submit\" name=\"choice\" value=\"essential\" class=\"bui-btn bui-mo-press\" data-bui-consent=\"essential\">Essential Only</button><button type=\"submit\" name=\"choice\" value=\"analytics\" class=\"bui-btn bui-mo-press\" data-bui-consent=\"analytics\">Accept Analytics</button></form></aside>")
+    bytes_to_str(move out)
+}

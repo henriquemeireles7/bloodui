@@ -1,0 +1,47 @@
+namespace bloodui.themes
+
+test "tooltip CSS ships in component and theme stylesheets with hover delay, focus, and reduced motion" {
+    let tip = emit_tooltip_css()
+    assert emit_component_css().contains(tip)
+    for id in all_preset_ids() {
+        assert emit_theme_css(id).contains(tip)
+        assert emit_custom_theme_css(preset_tokens(id)).contains(tip)
+    }
+    assert tip.contains(".bui-tooltip:hover > .bui-tooltip-bubble { opacity: 1; visibility: visible; transition-delay: 350ms, 350ms; }")
+    assert tip.contains(".bui-tooltip:focus-within > .bui-tooltip-bubble")
+    assert tip.contains(".bui-tooltip[data-bui-esc] > .bui-tooltip-bubble")
+    assert tip.contains("@media (prefers-reduced-motion: reduce)")
+    assert tip.contains("[data-placement$=\"-start\"]")
+    assert tip.contains("overflow-wrap: anywhere;")
+    assert tip.contains("max-width: min(280px, calc(100vw - 32px));")
+    assert !tip.contains("transition: all")
+}
+
+test "tooltip CSS uses only defined --bui tokens and an AA-verified inverted text/surface pair" {
+    let tip = emit_tooltip_css()
+    assert tip.contains("background: var(--bui-text); color: var(--bui-surface);")
+    let vars = emit_preset_vars_css(.Paper)
+    let raw: [u8] = tip
+    let i: u64 = 0u64
+    while i + 6u64 < raw.len() {
+        if tip[i..i + 6u64] == "--bui-" {
+            let j = i + 6u64
+            while j < raw.len() && raw[j] != 41u8 {
+                j = j + 1u64
+            }
+            assert vars.contains("${tip[i..j]}:")
+            i = j
+        } else {
+            i = i + 1u64
+        }
+    }
+    for id in all_preset_ids() {
+        let t = preset_tokens(id)
+        let light = palette_for(t, .Light)
+        let dark = palette_for(t, .Dark)
+        let ok_light = try { contrast_ratio(light.surface, light.text)? >= 4.5 } catch { _ => false }
+        let ok_dark = try { contrast_ratio(dark.surface, dark.text)? >= 4.5 } catch { _ => false }
+        assert ok_light
+        assert ok_dark
+    }
+}

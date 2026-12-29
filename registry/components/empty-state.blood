@@ -1,0 +1,69 @@
+namespace {{NAMESPACE}}
+
+/// State kind for `EmptyState`, controlling live-region role announcements.
+@derive(Copy, Eq, Show)
+pub enum EmptyKind {
+    Empty,
+    Loading,
+    Error,
+}
+
+/// Configuration properties for `render_empty_state`.
+@derive(Eq, Show)
+pub struct EmptyStateProps {
+    pub kind: EmptyKind = .Empty
+    pub heading_level: HeadingLevel = .H2
+    pub title: str = ""
+    pub description: str = ""
+    pub action_html: str = ""
+}
+
+priv fn empty_kind_attr(kind: EmptyKind) -> str {
+    match kind {
+        .Empty => "empty"
+        .Loading => "loading"
+        .Error => "error"
+    }
+}
+
+priv fn empty_role_attr(kind: EmptyKind) -> str {
+    match kind {
+        .Empty => ""
+        .Loading => "status"
+        .Error => "alert"
+    }
+}
+
+/// Renders an empty, loading, or error state block with configurable heading level and appropriate live-region role.
+pub fn render_empty_state(props: EmptyStateProps) -> str {
+    let htag = heading_tag(props.heading_level)
+    let role = empty_role_attr(props.kind)
+    let out = std.bytes.Bytes.with_capacity(160u64 + props.title.len() + props.description.len() + props.action_html.len())
+    out.push_str("<div class=\"bui-empty\" data-kind=\"")
+    out.push_str(empty_kind_attr(props.kind))
+    out.push_str("\"")
+    if !role.is_empty() {
+        out.push_str(" role=\"")
+        out.push_str(role)
+        out.push_str("\"")
+    }
+    out.push_str("><")
+    out.push_str(htag)
+    out.push_str(" class=\"bui-empty-title\">")
+    out.push_str(escape_html(props.title))
+    out.push_str("</")
+    out.push_str(htag)
+    out.push_str(">")
+    if !props.description.is_empty() {
+        out.push_str("<p class=\"bui-empty-desc\">")
+        out.push_str(escape_html(props.description))
+        out.push_str("</p>")
+    }
+    if !props.action_html.is_empty() {
+        out.push_str("<div class=\"bui-empty-action\">")
+        out.push_str(props.action_html)
+        out.push_str("</div>")
+    }
+    out.push_str("</div>")
+    bui_bytes_to_str(move out)
+}

@@ -1,0 +1,636 @@
+namespace bloodui.cli
+
+// Hardening suite for the bloodkit.http preview server (`serve_preview_kit_with_stats`).
+
+priv fn make_large_preview_site(body_bytes: u64) -> PreviewSite {
+    let big = std.bytes.Bytes.with_capacity(body_bytes)
+    let chunk: [u8] = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    while big.len() < body_bytes {
+        let rem = body_bytes - big.len()
+        if rem >= chunk.len() {
+            big.push_bytes(chunk)
+        } else {
+            big.push_bytes(chunk[0u64..rem])
+        }
+    }
+    let big_str = cli_bytes_to_str(move big)
+    let base = build_preview_site(.Paper, .Light)
+    PreviewSite {
+        index_html: big_str,
+        components_html: base.components_html,
+        docs_html: base.docs_html,
+        changelog_html: base.changelog_html,
+        playground_html: base.playground_html,
+        sitemap_xml: base.sitemap_xml,
+        robots_txt: base.robots_txt,
+        llms_txt: base.llms_txt,
+    }
+}
+
+// Linux exposes procfs, macOS exposes /dev/fd. A missing or unreadable
+// descriptor table must fail the test, never stand in for an empty table.
+priv fn count_open_fds() -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = if std.sys.Fs.exists("/proc/self/fd")? { "/proc/self/fd" } else { "/dev/fd" }
+    let entries = std.sys.Fs.list(path)?
+    entries.len()
+}
+
+priv fn test_listen_loopback() -> (std.os.Fd, std.sys.SocketAddr) needs { std.sys.Net } fails { std.sys.IoError } {
+    let listener = std.sys.Net.listen(
+        std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr { addr: 0x7f00_0001u32 }, port: 0u16 },
+        std.sys.ListenOptions { backlog: 512i32 },
+    )?
+    let port = try {
+        std.sys.Net.local_port(listener)?
+    } catch {
+        e => {
+            std.sys.Net.close_quiet(move listener)
+            fail e
+        }
+    }
+    let addr = std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr { addr: 0x7f00_0001u32 }, port: port }
+    (move listener, addr)
+}
+
+priv fn close_fd_vec(move fds: Vec<std.os.Fd>) needs { std.sys.Net } {
+    fds.drain_with(|move fd| { std.sys.Net.close_quiet(move fd) })
+}
+
+priv fn send_nonblocking_best_effort(fd: std.os.Fd, bytes: [u8]) needs { std.sys.Net } {
+    let _nb = try std.sys.Net.set_nonblocking(fd, true)
+    let tx = std.bytes.Bytes.with_capacity(bytes.len())
+    tx.push_bytes(bytes)
+    let pos: u64 = 0u64
+    let tries: u64 = 0u64
+    while pos < tx.len() && tries < 64u64 {
+        let wrote = try { std.sys.Net.send_from(fd, tx, pos)? } catch { std.sys.IoError { .. } => 0u64 }
+        if wrote == 0u64 { break }
+        pos = pos + wrote
+        tries = tries + 1u64
+    }
+    let _nb_off = try std.sys.Net.set_nonblocking(fd, false)
+}
+
+priv fn connect_and_send_fin(addr: std.sys.SocketAddr, payload: str) -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
+    let fd = std.sys.Net.connect(addr, .None)?
+    try {
+        std.sys.Net.send(fd, std.bytes.of_str(payload).view_of())?
+        std.sys.Net.shutdown_write(fd)?
+    } catch {
+        e => {
+            std.sys.Net.close_quiet(move fd)
+            fail e
+        }
+    }
+    move fd
+}
+
+priv fn wire_status_line(wire: str) -> str {
+    let end = try { wire.find("\r\n")? } catch { std.NotFound { .. } => wire.len() }
+    wire[0u64..end].clone()
+}
+
+priv fn wire_body(wire: str) -> str {
+    let sep = try { wire.find("\r\n\r\n")? } catch { std.NotFound { .. } => return "" }
+    wire[(sep + 4u64)..wire.len()].clone()
+}
+
+priv fn wire_head(wire: str) -> str {
+    let sep = try { wire.find("\r\n\r\n")? } catch { std.NotFound { .. } => wire.len() }
+    wire[0u64..sep].clone()
+}
+
+priv fn wire_header_value(wire: str, name: str) -> str {
+    let needle = "\r\n${name}: "
+    let head = wire_head(wire)
+    let at = try { head.find(needle)? } catch { std.NotFound { .. } => return "" }
+    let from = at + needle.len()
+    let end = try { head.find_from("\r\n", from)? } catch { std.NotFound { .. } => head.len() }
+    head[from..end].clone()
+}
+
+priv fn count_substr(hay: str, needle: str) -> u64 {
+    let n: u64 = 0u64
+    let pos: u64 = 0u64
+    loop {
+        let at = try { hay.find_from(needle, pos)? } catch { std.NotFound { .. } => break }
+        n = n + 1u64
+        pos = at + needle.len()
+    }
+    n
+}
+
+priv fn kit_route_paths() -> Vec<str> {
+    [
+        "/", "/index.html", "/components", "/components.html", "/docs", "/docs.html",
+        "/changelog", "/changelog.html", "/playground", "/playground.html", "/sitemap.xml",
+        "/robots.txt", "/llms.txt", "/docs?v=1", "/missing", "/index.htm",
+    ]
+}
+
+priv fn strip_query(path: str) -> str {
+    let q = try { path.find("?")? } catch { std.NotFound { .. } => return path.clone() }
+    path[0u64..q].clone()
+}
+
+priv fn fetch_one_close(addr: std.sys.SocketAddr, request: str) -> str needs { std.sys.Net } {
+    let c = try { std.sys.Net.connect(addr, .None)? } catch { std.sys.IoError { .. } => return "" }
+    defer std.sys.Net.close_quiet(move c)
+    let _ = try std.sys.Net.send(c, std.bytes.of_str(request).view_of())
+    let _ = try std.sys.Net.shutdown_write(c)
+    preview_test_read_all(c)
+}
+
+priv fn fetch_paths_sequential(addr: std.sys.SocketAddr, paths: [str]) -> Vec<str> needs { std.sys.Net } {
+    let out: Vec<str> = []
+    for p in paths {
+        out.push(fetch_one_close(addr, "GET ${p} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"))
+    }
+    out
+}
+
+priv fn run_fairness_client_flood(addr: std.sys.SocketAddr) -> str needs { std.sys.Net, std.tasks.Tasks } {
+    let active_ok = try { std.sys.Net.connect(addr, .None)? } catch { std.sys.IoError { .. } => return "" }
+    defer std.sys.Net.close_quiet(move active_ok)
+    let _ = try std.sys.Net.send(active_ok, std.bytes.of_str("GET /components HTTP/1.1\r\nHost: 127.0.0.1\r\n").view_of())
+    let _ = try std.tasks.sleep(std.time.millis(40i64))
+
+    let flood = Vec.new<std.os.Fd>()
+    defer close_fd_vec(move flood)
+    let j: u64 = 0u64
+    while j < 128u64 {
+        let got: Option<std.os.Fd> = try { .Some(std.sys.Net.connect(addr, .None)?) } catch { std.sys.IoError { .. } => .None }
+        if move got is .Some(sl) {
+            if j >= 64u64 {
+                let _ = try std.sys.Net.send(sl, std.bytes.of_str("G").view_of())
+            }
+            flood.push(move sl)
+        }
+        j = j + 1u64
+    }
+    let _ = try std.tasks.sleep(std.time.millis(60i64))
+
+    let _ = try std.sys.Net.send(active_ok, std.bytes.of_str("Connection: close\r\n\r\n").view_of())
+    let _ = try std.sys.Net.shutdown_write(active_ok)
+    preview_test_read_all(active_ok)
+}
+
+test "preview FD leak guard observes one real listener opening and closing" {
+    provide { std.sys.Host } {
+        let before = count_open_fds()?
+        assert before > 0u64
+        {
+            let (listener, _) = test_listen_loopback()?
+            defer std.sys.Net.close_quiet(move listener)
+            assert count_open_fds()? == before + 1u64
+        }
+        assert count_open_fds()? == before
+    }
+}
+
+test "preview kit: all 16 preview routes return expected status, headers, CSP and exact body" {
+    provide { std.sys.Host } {
+        let site = build_preview_site(.Paper, .Light)
+        let paths = kit_route_paths()
+        let (listener, addr) = test_listen_loopback()?
+        defer std.sys.Net.close_quiet(move listener)
+        let cfg = PreviewServerConfig { max_requests: paths.len() }
+        let (stats, wires) = provide { std.tasks.PoolTasks } {
+            all {
+                { provide { std.sys.Poll.Live } { serve_preview_kit_with_stats(listener, site, cfg) } },
+                fetch_paths_sequential(addr, paths.view_of()),
+            }
+        }
+        assert stats.served == paths.len()
+        assert stats.final_pending_write_bytes == 0u64
+        assert wires.len() == paths.len()
+        let i: u64 = 0u64
+        while i < paths.len() {
+            let want = route_kit_request(site, strip_query(paths[i]))
+            let kw = wires[i]
+            assert wire_status_line(kw) == "HTTP/1.1 ${want.status} ${want.status_text}"
+            assert wire_body(kw) == want.body
+            assert wire_header_value(kw, "Content-Type") == want.content_type
+            assert wire_header_value(kw, "Content-Length") == "${want.body.len()}"
+            assert count_substr(wire_head(kw), "\r\nX-Content-Type-Options: nosniff") == 1u64
+            assert wire_header_value(kw, "Connection") == "close"
+            let csp = wire_header_value(kw, "Content-Security-Policy")
+            if want.use_sandbox_csp {
+                assert csp.starts_with("sandbox allow-scripts") && !csp.contains("script-src")
+            } else {
+                assert csp.contains("script-src 'self'")
+            }
+            i = i + 1u64
+        }
+    }
+}
+
+priv struct SlowReaderOutcome {
+    stats: bloodkit.http.ServeStats
+    elapsed_ms: u64
+    slow_len: u64
+    healthy_wire: str
+}
+
+priv fn run_slow_reader_case(cfg: PreviewServerConfig) -> SlowReaderOutcome needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    let site = make_large_preview_site(6_291_456u64)
+    let (listener, addr) = test_listen_loopback()?
+    defer std.sys.Net.close_quiet(move listener)
+
+    let slow_reader = connect_and_send_fin(addr, "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")?
+    defer std.sys.Net.close_quiet(move slow_reader)
+
+    let healthy = connect_and_send_fin(addr, "GET /robots.txt HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")?
+    defer std.sys.Net.close_quiet(move healthy)
+
+    let t0 = std.sys.Clock.now()
+    let stats = provide { std.sys.Poll.Live } { serve_preview_kit_with_stats(listener, site, cfg) }
+    let elapsed_ms = (std.sys.Clock.now() - t0) / 1_000_000u64
+    SlowReaderOutcome {
+        stats: stats,
+        elapsed_ms: elapsed_ms,
+        slow_len: preview_test_read_all(slow_reader).len(),
+        healthy_wire: preview_test_read_all(healthy),
+    }
+}
+
+test "preview kit: slow-reader partial-write backpressure times out cleanly without stalling healthy client" {
+    provide { std.sys.Host } {
+        let cfg = PreviewServerConfig {
+            max_requests: 2u64,
+            read_timeout_ms: 500i64,
+            idle_timeout_ms: 500i64,
+            write_timeout_ms: 150i64,
+            max_pending_write_bytes: 16_777_216u64,
+        }
+        let res = run_slow_reader_case(cfg)?
+        assert res.stats.served == 2u64
+        assert res.stats.timed_out_writes >= 1u64
+        assert res.stats.peak_pending_write_bytes > 0u64
+        assert res.stats.final_pending_write_bytes == 0u64
+        assert res.elapsed_ms >= 100u64 && res.elapsed_ms < 2_000u64
+        assert wire_status_line(res.healthy_wire) == "HTTP/1.1 200 OK"
+        assert wire_body(res.healthy_wire).contains("User-agent:")
+    }
+}
+
+test "preview kit: pending write buffer cap bounds slow-reader memory immediately" {
+    provide { std.sys.Host } {
+        let cfg = PreviewServerConfig {
+            max_requests: 2u64,
+            write_timeout_ms: 5_000i64,
+            max_pending_write_bytes: 65_536u64,
+        }
+        let res = run_slow_reader_case(cfg)?
+        assert res.stats.served == 2u64
+        assert res.stats.timed_out_writes == 0u64
+        assert res.stats.peak_pending_write_bytes <= 65_536u64
+        assert res.stats.final_pending_write_bytes == 0u64
+        assert res.elapsed_ms < 1_000u64
+        assert res.slow_len < 6_291_456u64
+        assert wire_status_line(res.healthy_wire) == "HTTP/1.1 200 OK"
+        assert wire_body(res.healthy_wire).contains("User-agent:")
+    }
+}
+
+priv fn run_single_reject_case(
+    site: PreviewSite,
+    bad_payload: str,
+    nonblocking: bool,
+    cfg: PreviewServerConfig,
+) -> (bloodkit.http.ServeStats, str, str) needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    let (listener, addr) = test_listen_loopback()?
+    defer std.sys.Net.close_quiet(move listener)
+    let bad = std.sys.Net.connect(addr, .None)?
+    defer std.sys.Net.close_quiet(move bad)
+    if nonblocking {
+        send_nonblocking_best_effort(bad, std.bytes.of_str(bad_payload).view_of())
+        let _ = try std.sys.Net.shutdown_write(bad)
+    } else {
+        std.sys.Net.send(bad, std.bytes.of_str(bad_payload).view_of())?
+        std.sys.Net.shutdown_write(bad)?
+    }
+    let ok = connect_and_send_fin(addr, "GET /robots.txt HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")?
+    defer std.sys.Net.close_quiet(move ok)
+    let stats = provide { std.sys.Poll.Live } { serve_preview_kit_with_stats(listener, site, cfg) }
+    (stats, preview_test_read_all(bad), preview_test_read_all(ok))
+}
+
+test "preview kit: live loopback rejects oversized headers with 431 and increments stats.rejected_431" {
+    provide { std.sys.Host } {
+        let site = build_preview_site(.Paper, .Light)
+        let big_hdr = std.bytes.Bytes.with_capacity(6_000u64)
+        big_hdr.push_str("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Pad: ")
+        let k: u64 = 0u64
+        while k < 5_000u64 { big_hdr.push_byte(65u8); k = k + 1u64 }
+        big_hdr.push_str("\r\n\r\n")
+        let cfg = PreviewServerConfig { max_requests: 1u64, max_header_bytes: 4_096u64, max_body_bytes: 4_096u64 }
+        let (stats, w431, ok_wire) = run_single_reject_case(site, cli_bytes_to_str(move big_hdr), true, cfg)?
+        assert stats.served == 1u64
+        assert stats.rejected_431 >= 1u64
+        assert wire_status_line(w431) == "HTTP/1.1 431 Request Header Fields Too Large"
+        assert wire_status_line(ok_wire) == "HTTP/1.1 200 OK" && wire_body(ok_wire).contains("User-agent:")
+    }
+}
+
+test "preview kit: live loopback rejects oversized Content-Length with 413 and increments stats.rejected_413" {
+    provide { std.sys.Host } {
+        let site = build_preview_site(.Paper, .Light)
+        let cfg = PreviewServerConfig { max_requests: 1u64, max_header_bytes: 4_096u64, max_body_bytes: 4_096u64 }
+        let (stats, w413, ok_wire) = run_single_reject_case(site, "POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 65536\r\n\r\n", false, cfg)?
+        assert stats.served == 1u64
+        assert stats.rejected_413 >= 1u64
+        assert wire_status_line(w413) == "HTTP/1.1 413 Payload Too Large" && w413.contains("\"status\":413")
+        assert wire_status_line(ok_wire) == "HTTP/1.1 200 OK"
+    }
+}
+
+test "preview kit: live loopback rejects chunked, TE+CL smuggling, duplicate CL, bare-LF and bad framing with 400" {
+    provide { std.sys.Host } {
+        let site = build_preview_site(.Paper, .Light)
+        let (listener, addr) = test_listen_loopback()?
+        defer std.sys.Net.close_quiet(move listener)
+
+        let bad_reqs: Vec<str> = [
+            "POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nTransfer-Encoding: chunked\r\n\r\n",
+            "POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 4\r\nTransfer-Encoding: chunked\r\n\r\n",
+            "POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 4\r\nContent-Length: 8\r\n\r\n",
+            "POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: nope\r\n\r\n",
+            "GARBAGE_LINE\r\nHost: 127.0.0.1\r\n\r\n",
+            "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nX-A: 1\nContent-Length: 99999\r\n\r\n",
+            "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length : 99999\r\n\r\n",
+        ]
+        let clients = Vec.new<std.os.Fd>()
+        defer close_fd_vec(move clients)
+        for req in bad_reqs.view_of() {
+            clients.push(connect_and_send_fin(addr, req)?)
+        }
+        let ok = connect_and_send_fin(addr, "GET /robots.txt HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")?
+        defer std.sys.Net.close_quiet(move ok)
+
+        let cfg = PreviewServerConfig { max_requests: 1u64 }
+        let stats = provide { std.sys.Poll.Live } { serve_preview_kit_with_stats(listener, site, cfg) }
+        assert stats.served == 1u64
+        assert stats.rejected_400 >= 7u64
+        for c in clients.view_of() {
+            assert wire_status_line(preview_test_read_all(c)) == "HTTP/1.1 400 Bad Request"
+        }
+        assert wire_status_line(preview_test_read_all(ok)) == "HTTP/1.1 200 OK"
+    }
+}
+
+test "preview kit: live loopback rejects foreign Host header with 403 DNS-rebinding guard" {
+    provide { std.sys.Host } {
+        let site = build_preview_site(.Paper, .Light)
+        let (stats, w403, ok_wire) = run_single_reject_case(
+            site,
+            "GET /robots.txt HTTP/1.1\r\nHost: evil.example\r\n\r\n",
+            false,
+            PreviewServerConfig { max_requests: 1u64 },
+        )?
+        assert stats.served == 1u64
+        assert wire_status_line(w403) == "HTTP/1.1 403 Forbidden"
+        assert wire_status_line(ok_wire) == "HTTP/1.1 200 OK" && wire_body(ok_wire) == site.robots_txt
+    }
+}
+
+test "preview kit: half-closed idle FIN, partial-header FIN, abrupt RST mid-write and 6 MiB /playground FIN" {
+    provide { std.sys.Host } {
+        let site = make_large_preview_site(6_291_456u64)
+        let (listener, addr) = test_listen_loopback()?
+        defer std.sys.Net.close_quiet(move listener)
+
+        let idle_fin = std.sys.Net.connect(addr, .None)?
+        defer std.sys.Net.close_quiet(move idle_fin)
+        std.sys.Net.shutdown_write(idle_fin)?
+
+        let partial_fin = connect_and_send_fin(addr, "GET /doc")?
+        defer std.sys.Net.close_quiet(move partial_fin)
+
+        {
+            let rst_client = std.sys.Net.connect(addr, .None)?
+            defer std.sys.Net.close_quiet(move rst_client)
+            std.sys.Net.send(rst_client, std.bytes.of_str("GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").view_of())?
+        }
+
+        let valid_fin = connect_and_send_fin(addr, "GET /playground HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")?
+        defer std.sys.Net.close_quiet(move valid_fin)
+
+        let cfg = PreviewServerConfig {
+            max_requests: 2u64,
+            read_timeout_ms: 500i64,
+            idle_timeout_ms: 500i64,
+            write_timeout_ms: 300i64,
+            max_pending_write_bytes: 16_777_216u64,
+        }
+        let stats = provide { std.sys.Poll.Live } { serve_preview_kit_with_stats(listener, site, cfg) }
+        assert stats.served == 2u64
+        assert stats.rejected_400 >= 1u64
+        assert stats.final_pending_write_bytes == 0u64
+
+        assert preview_test_read_all(idle_fin).is_empty()
+        assert wire_status_line(preview_test_read_all(partial_fin)) == "HTTP/1.1 400 Bad Request"
+        let pg_wire = preview_test_read_all(valid_fin)
+        assert wire_status_line(pg_wire) == "HTTP/1.1 200 OK"
+        assert wire_body(pg_wire).contains("Wasm32 Arena Ready")
+    }
+}
+
+test "preview kit: 128 slowloris sockets before healthy requests evict idle slots without starving 200 OK" {
+    provide { std.sys.Host } {
+        let site = build_preview_site(.Paper, .Light)
+        let (listener, addr) = test_listen_loopback()?
+        defer std.sys.Net.close_quiet(move listener)
+
+        let slows = Vec.new<std.os.Fd>()
+        defer close_fd_vec(move slows)
+        let i: u64 = 0u64
+        while i < 128u64 {
+            let s = std.sys.Net.connect(addr, .None)?
+            if i >= 64u64 {
+                let _ = try std.sys.Net.send(s, std.bytes.of_str("G").view_of())
+            }
+            slows.push(move s)
+            i = i + 1u64
+        }
+
+        let h1 = connect_and_send_fin(addr, "GET /components HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")?
+        defer std.sys.Net.close_quiet(move h1)
+        let h2 = connect_and_send_fin(addr, "GET /docs HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")?
+        defer std.sys.Net.close_quiet(move h2)
+
+        let t0 = std.sys.Clock.now()
+        let stats = provide { std.sys.Poll.Live } {
+            serve_preview_kit_with_stats(listener, site, PreviewServerConfig { max_requests: 2u64, max_conns: 128u64 })
+        }
+        let ms = (std.sys.Clock.now() - t0) / 1_000_000u64
+        assert stats.served == 2u64
+        assert stats.evicted >= 1u64
+        assert ms < 1_000u64
+
+        let w1 = preview_test_read_all(h1)
+        let w2 = preview_test_read_all(h2)
+        assert wire_status_line(w1) == "HTTP/1.1 200 OK" && wire_body(w1) == site.components_html
+        assert wire_status_line(w2) == "HTTP/1.1 200 OK" && wire_body(w2) == site.docs_html
+    }
+}
+
+test "preview kit: active healthy request survives 128-socket slowloris flood arriving afterward" {
+    provide { std.sys.Host } {
+        let site = build_preview_site(.Paper, .Light)
+        let (listener, addr) = test_listen_loopback()?
+        defer std.sys.Net.close_quiet(move listener)
+        let cfg = PreviewServerConfig {
+            max_requests: 1u64,
+            max_conns: 128u64,
+            read_timeout_ms: 3_000i64,
+            idle_timeout_ms: 3_000i64,
+        }
+        let (stats, healthy) = provide { std.tasks.PoolTasks } {
+            all {
+                { provide { std.sys.Poll.Live } { serve_preview_kit_with_stats(listener, site, cfg) } },
+                run_fairness_client_flood(addr),
+            }
+        }
+        assert stats.served == 1u64
+        assert stats.evicted >= 1u64
+        assert stats.final_pending_write_bytes == 0u64
+        assert wire_status_line(healthy) == "HTTP/1.1 200 OK"
+        assert wire_body(healthy) == site.components_html
+    }
+}
+
+priv fn send_delayed_healthy_get(addr: std.sys.SocketAddr, delay_ms: i64) -> str needs { std.sys.Net, std.tasks.Tasks } {
+    let _ = try std.tasks.sleep(std.time.millis(delay_ms))
+    fetch_one_close(addr, "GET /robots.txt HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+}
+
+test "preview kit: read timeout returns 408 and increments stats.rejected_408 without wedging server" {
+    provide { std.sys.Host } {
+        let site = build_preview_site(.Paper, .Light)
+        let (listener, addr) = test_listen_loopback()?
+        defer std.sys.Net.close_quiet(move listener)
+
+        let stalled = std.sys.Net.connect(addr, .None)?
+        defer std.sys.Net.close_quiet(move stalled)
+        std.sys.Net.send(stalled, std.bytes.of_str("GET /docs HTTP/1.1\r\nHost: 127.0.0.1\r\n").view_of())?
+
+        let cfg = PreviewServerConfig {
+            max_requests: 1u64,
+            read_timeout_ms: 120i64,
+            idle_timeout_ms: 500i64,
+        }
+        let (stats, healthy) = provide { std.tasks.PoolTasks } {
+            all {
+                { provide { std.sys.Poll.Live } { serve_preview_kit_with_stats(listener, site, cfg) } },
+                send_delayed_healthy_get(addr, 240i64),
+            }
+        }
+        assert stats.served == 1u64
+        assert stats.rejected_408 >= 1u64
+        assert wire_status_line(preview_test_read_all(stalled)) == "HTTP/1.1 408 Request Timeout"
+        assert wire_status_line(healthy) == "HTTP/1.1 200 OK" && wire_body(healthy) == site.robots_txt
+    }
+}
+
+priv fn run_dropped_wave(site: PreviewSite) -> (bloodkit.http.ServeStats, str) needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    let (listener, addr) = test_listen_loopback()?
+    defer std.sys.Net.close_quiet(move listener)
+    let k: u64 = 0u64
+    while k < 40u64 {
+        {
+            let d = std.sys.Net.connect(addr, .None)?
+            defer std.sys.Net.close_quiet(move d)
+            if k % 3u64 == 1u64 {
+                std.sys.Net.send(d, std.bytes.of_str("GET /half").view_of())?
+                std.sys.Net.shutdown_write(d)?
+            } else if k % 3u64 == 2u64 {
+                std.sys.Net.send(d, std.bytes.of_str("GET /aborted HTTP/1.1\r\nX-Cut: 1").view_of())?
+            }
+        }
+        k = k + 1u64
+    }
+    {
+        let d_valid = std.sys.Net.connect(addr, .None)?
+        defer std.sys.Net.close_quiet(move d_valid)
+        std.sys.Net.send(d_valid, std.bytes.of_str("GET /docs HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").view_of())?
+    }
+    let ok = connect_and_send_fin(addr, "GET /robots.txt HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")?
+    defer std.sys.Net.close_quiet(move ok)
+    let cfg = PreviewServerConfig { max_requests: 2u64, read_timeout_ms: 200i64, idle_timeout_ms: 200i64, write_timeout_ms: 200i64 }
+    let stats = provide { std.sys.Poll.Live } { serve_preview_kit_with_stats(listener, site, cfg) }
+    (stats, preview_test_read_all(ok))
+}
+
+test "preview kit: zero FD leaks across 120 dropped connections in 3 waves and clean shutdown" {
+    provide { std.sys.Host } {
+        let site = build_preview_site(.Paper, .Light)
+        let fd_before = count_open_fds()?
+        assert fd_before > 0u64
+        let wave: u64 = 0u64
+        while wave < 3u64 {
+            let (stats, wire) = run_dropped_wave(site)?
+            assert stats.served == 2u64
+            assert stats.final_pending_write_bytes == 0u64
+            assert wire_status_line(wire) == "HTTP/1.1 200 OK" && wire_body(wire) == site.robots_txt
+            wave = wave + 1u64
+        }
+        assert count_open_fds()? == fd_before
+    }
+}
+
+test "preview kit: config defaults, custom mapping and route_kit_request CSP contracts" {
+    let kc = preview_kit_server_config(PreviewServerConfig {}, 4321u16)
+    assert kc.bind_host == "127.0.0.1" && kc.port == 4321u16
+    assert kc.max_header_bytes == 16_384u64 && kc.max_body_bytes == 16_384u64
+    assert kc.read_timeout_ms == 5_000i64 && kc.idle_timeout_ms == 5_000i64 && kc.write_timeout_ms == 5_000i64
+    assert kc.max_connections == 128u64 && kc.max_write_buf_bytes == 4_194_304u64
+
+    let custom = preview_kit_server_config(
+        PreviewServerConfig {
+            max_requests: 10u64,
+            read_timeout_ms: 250i64,
+            idle_timeout_ms: 400i64,
+            write_timeout_ms: 600i64,
+            max_conns: 32u64,
+            max_header_bytes: 4_096u64,
+            max_body_bytes: 2_048u64,
+            max_pending_write_bytes: 131_072u64,
+        },
+        8088u16,
+    )
+    assert custom.port == 8088u16 && custom.max_connections == 32u64
+    assert custom.max_header_bytes == 4_096u64 && custom.max_body_bytes == 2_048u64
+    assert custom.read_timeout_ms == 250i64 && custom.idle_timeout_ms == 400i64 && custom.write_timeout_ms == 600i64
+    assert custom.max_write_buf_bytes == 131_072u64
+
+    let site = build_preview_site(.Paper, .Light)
+    let html = route_kit_request(site, "/docs")
+    assert html.status == 200u16 && html.use_sandbox_csp && html.body == site.docs_html
+    let xml = route_kit_request(site, "/sitemap.xml")
+    assert !xml.use_sandbox_csp && xml.content_type == "application/xml; charset=utf-8" && xml.body == site.sitemap_xml
+    let txt = route_kit_request(site, "/robots.txt")
+    assert !txt.use_sandbox_csp && txt.content_type == "text/plain; charset=utf-8" && txt.body == site.robots_txt
+    let nf = route_kit_request(site, "/nope")
+    assert nf.status == 404u16 && nf.status_text == "Not Found" && !nf.use_sandbox_csp && nf.body == "404 Not Found\n"
+}
+
+test "preview kit: HTTP/1.1 keep-alive serves multiple requests on one connection and honors Connection: close" {
+    provide { std.sys.Host } {
+        let site = build_preview_site(.Paper, .Light)
+        let (listener, addr) = test_listen_loopback()?
+        defer std.sys.Net.close_quiet(move listener)
+
+        let piped = "GET /robots.txt HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\nGET /llms.txt HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
+        let conn = connect_and_send_fin(addr, piped)?
+        defer std.sys.Net.close_quiet(move conn)
+
+        let served = provide { std.sys.Poll.Live } {
+            serve_preview_kit(listener, site, PreviewServerConfig { max_requests: 2u64 })
+        }
+        assert served == 2u64
+        let wire = preview_test_read_all(conn)
+        assert count_substr(wire, "HTTP/1.1 200 OK\r\n") == 2u64
+        assert wire.contains("User-agent:") && wire.contains("# bloodui")
+    }
+}

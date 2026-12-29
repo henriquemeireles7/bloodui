@@ -1,0 +1,435 @@
+namespace {{NAMESPACE}}
+
+/// Direction for moving keyboard focus within a `FocusRing`.
+@derive(Copy, Eq, Show)
+pub enum FocusDirection {
+    Next,
+    Prev,
+    First,
+    Last,
+}
+
+/// Single focusable candidate registered inside a `FocusRing`.
+@derive(Eq, Show)
+pub struct FocusNode {
+    pub id: str
+    pub group: str = ""
+    pub disabled: bool = false
+    pub hidden: bool = false
+    pub tab_index: i32 = 0i32
+}
+
+/// Ordered keyboard focus scope supporting optional trap wrapping and focus restoration.
+@derive(Eq, Show)
+pub struct FocusRing {
+    pub id: str
+    pub nodes: Vec<FocusNode>
+    pub trap: bool = true
+    pub restore_id: str = ""
+}
+
+/// Returns true iff `node` has a non-empty id, is neither disabled nor hidden, and has `tab_index >= 0`.
+pub fn is_node_focusable(node: FocusNode) -> bool {
+    !node.id.is_empty() && !node.disabled && !node.hidden && node.tab_index >= 0i32
+}
+
+priv struct FocusScan {
+    first: Option<u64>
+    last: Option<u64>
+    prev_of_cur: Option<u64>
+    next_of_cur: Option<u64>
+    found_cur: bool
+}
+
+priv fn scan_focus_ring(nodes: [FocusNode], current_id: str) -> FocusScan {
+    let first: Option<u64> = .None
+    let last: Option<u64> = .None
+    let prev_of_cur: Option<u64> = .None
+    let next_of_cur: Option<u64> = .None
+    let found_cur = false
+    let i: u64 = 0u64
+    while i < nodes.len() {
+        if is_node_focusable(nodes[i]) {
+            if first == .None {
+                first = .Some(i)
+            }
+            if found_cur && next_of_cur == .None {
+                next_of_cur = .Some(i)
+            }
+            if !found_cur && nodes[i].id == current_id {
+                found_cur = true
+                prev_of_cur = last
+            }
+            last = .Some(i)
+        }
+        i = i + 1u64
+    }
+    FocusScan {
+        first: first,
+        last: last,
+        prev_of_cur: prev_of_cur,
+        next_of_cur: next_of_cur,
+        found_cur: found_cur,
+    }
+}
+
+priv fn pick_focus_idx(scan: FocusScan, dir: FocusDirection, trap: bool) -> Option<u64> {
+    match dir {
+        .First => scan.first
+        .Last => scan.last
+        .Next => {
+            if !scan.found_cur {
+                return scan.first
+            }
+            match scan.next_of_cur {
+                .Some(idx) => .Some(idx)
+                .None => if trap { scan.first } else { scan.last }
+            }
+        }
+        .Prev => {
+            if !scan.found_cur {
+                return scan.last
+            }
+            match scan.prev_of_cur {
+                .Some(idx) => .Some(idx)
+                .None => if trap { scan.last } else { scan.first }
+            }
+        }
+    }
+}
+
+/// Computes the next focusable node ID in `ring` from `current_id` in `dir`, returning `.None` if no nodes are focusable.
+pub fn next_focus_id(ring: FocusRing, current_id: str, dir: FocusDirection) -> Option<str> {
+    let view = ring.nodes.view_of()
+    let scan = scan_focus_ring(view, current_id)
+    match pick_focus_idx(scan, dir, ring.trap) {
+        .Some(idx) => .Some(view[idx].id.clone())
+        .None => .None
+    }
+}
+
+/// Returns all focusable node IDs in `ring` belonging to `group`, preserving ring order.
+pub fn focus_group_ids(ring: FocusRing, group: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let view = ring.nodes.view_of()
+    let i: u64 = 0u64
+    while i < view.len() {
+        if is_node_focusable(view[i]) && view[i].group == group {
+            out.push(view[i].id.clone())
+        }
+        i = i + 1u64
+    }
+    out
+}
+
+/// Renders sanitized `data-bui-focus-*` HTML attributes for a `FocusRing` container element.
+pub fn render_focus_scope_attrs(ring: FocusRing) -> str {
+    let out = std.bytes.Bytes.with_capacity(96u64 + ring.id.len() + ring.restore_id.len())
+    out.push_str("data-bui-focus-scope=\"")
+    push_sanitized_id(mut out, ring.id)
+    out.push_str("\" data-bui-focus-trap=\"")
+    out.push_str(if ring.trap { "true" } else { "false" })
+    out.push_str("\"")
+    if !ring.restore_id.is_empty() {
+        out.push_str(" data-bui-focus-restore=\"")
+        push_sanitized_id(mut out, ring.restore_id)
+        out.push_str("\"")
+    }
+    bui_bytes_to_str(move out)
+}
+
+/// Normalized keyboard shortcut combination consisting of a key name and modifier flags.
+@derive(Eq, Show)
+pub struct KeyCombo {
+    pub key: str
+    pub ctrl: bool = false
+    pub alt: bool = false
+    pub shift: bool = false
+    pub meta: bool = false
+}
+
+/// Context-scoped keyboard binding associating a `KeyCombo` with an action identifier and human label.
+@derive(Eq, Show)
+pub struct KeyBinding {
+    pub context: str = "global"
+    pub combo: KeyCombo
+    pub action: str
+    pub label: str = ""
+    pub enabled: bool = true
+    pub prevent_default: bool = true
+}
+
+/// Keyboard input event payload evaluated against registered `KeyBinding` entries.
+@derive(Eq, Show)
+pub struct KeyEvent {
+    pub key: str
+    pub ctrl: bool = false
+    pub alt: bool = false
+    pub shift: bool = false
+    pub meta: bool = false
+    pub in_editable: bool = false
+}
+
+priv fn ascii_eq_icase(a: str, b: str) -> bool {
+    let ba: [u8] = a
+    let bb: [u8] = b
+    let n = ba.len()
+    if n != bb.len() {
+        return false
+    }
+    let i: u64 = 0u64
+    while i < n {
+        if esc_ascii_lower(ba[i]) != esc_ascii_lower(bb[i]) {
+            return false
+        }
+        i = i + 1u64
+    }
+    true
+}
+
+priv fn match_key_alias_zero_alloc(trimmed: str) -> Option<str> {
+    let bs: [u8] = trimmed
+    let n = bs.len()
+    if n == 1u64 {
+        return .None
+    }
+    if n == 2u64 && ascii_eq_icase(trimmed, "up") {
+        return .Some("ArrowUp")
+    }
+    if n == 3u64 {
+        if ascii_eq_icase(trimmed, "esc") { return .Some("Escape") }
+        if ascii_eq_icase(trimmed, "tab") { return .Some("Tab") }
+        if ascii_eq_icase(trimmed, "del") { return .Some("Delete") }
+        if ascii_eq_icase(trimmed, "end") { return .Some("End") }
+        return .None
+    }
+    if n == 4u64 {
+        if ascii_eq_icase(trimmed, "down") { return .Some("ArrowDown") }
+        if ascii_eq_icase(trimmed, "left") { return .Some("ArrowLeft") }
+        if ascii_eq_icase(trimmed, "home") { return .Some("Home") }
+        return .None
+    }
+    match_long_key_alias(trimmed, n)
+}
+
+priv fn match_len5_6_alias(trimmed: str, n: u64) -> Option<str> {
+    if n == 5u64 {
+        if ascii_eq_icase(trimmed, "space") { return .Some("Space") }
+        if ascii_eq_icase(trimmed, "enter") { return .Some("Enter") }
+        if ascii_eq_icase(trimmed, "right") { return .Some("ArrowRight") }
+        return .None
+    }
+    if n == 6u64 {
+        if ascii_eq_icase(trimmed, "escape") { return .Some("Escape") }
+        if ascii_eq_icase(trimmed, "return") { return .Some("Enter") }
+        if ascii_eq_icase(trimmed, "delete") { return .Some("Delete") }
+    }
+    .None
+}
+
+priv fn match_long_key_alias(trimmed: str, n: u64) -> Option<str> {
+    if n <= 6u64 {
+        return match_len5_6_alias(trimmed, n)
+    }
+    if n == 7u64 && ascii_eq_icase(trimmed, "arrowup") { return .Some("ArrowUp") }
+    if n == 8u64 && ascii_eq_icase(trimmed, "spacebar") { return .Some("Space") }
+    if n == 9u64 {
+        if ascii_eq_icase(trimmed, "backspace") { return .Some("Backspace") }
+        if ascii_eq_icase(trimmed, "arrowdown") { return .Some("ArrowDown") }
+        if ascii_eq_icase(trimmed, "arrowleft") { return .Some("ArrowLeft") }
+        return .None
+    }
+    if n == 10u64 && ascii_eq_icase(trimmed, "arrowright") { return .Some("ArrowRight") }
+    .None
+}
+
+/// Trims whitespace and normalizes common key aliases and single ASCII letters into canonical key names.
+pub fn normalize_key_name(raw: str) -> str {
+    if raw == " " {
+        return "Space"
+    }
+    let bs: [u8] = raw
+    if esc_has_ctrl_byte(bs) {
+        return ""
+    }
+    let bounds = esc_trim_ascii_bounds(bs)
+    if bounds.0 >= bounds.1 {
+        return ""
+    }
+    let trimmed = raw[bounds.0..bounds.1]
+    let tbs: [u8] = trimmed
+    if tbs.len() == 1u64 {
+        let b = tbs[0u64]
+        if b >= 97u8 && b <= 122u8 {
+            return trimmed.clone()
+        }
+        if b >= 65u8 && b <= 90u8 {
+            let out = std.bytes.Bytes.with_capacity(1u64)
+            out.push_byte(b + 32u8)
+            return bui_bytes_to_str(move out)
+        }
+        return trimmed.clone()
+    }
+    match match_key_alias_zero_alloc(trimmed) {
+        .Some(name) => name
+        .None => trimmed.clone()
+    }
+}
+
+priv fn key_combo_matches_norm(combo: KeyCombo, evt: KeyEvent, evt_norm: str) -> bool {
+    if combo.ctrl != evt.ctrl || combo.alt != evt.alt || combo.shift != evt.shift || combo.meta != evt.meta {
+        return false
+    }
+    let cbs: [u8] = combo.key
+    let ebs: [u8] = evt_norm
+    if cbs.len() == 1u64 && ebs.len() == 1u64 && cbs[0u64] >= 33u8 && cbs[0u64] < 127u8 {
+        return esc_ascii_lower(cbs[0u64]) == ebs[0u64]
+    }
+    let target = normalize_key_name(combo.key)
+    !target.is_empty() && target == evt_norm
+}
+
+/// Returns true iff `evt` matches `combo` on all four modifiers and non-empty normalized key name.
+pub fn key_combo_matches(combo: KeyCombo, evt: KeyEvent) -> bool {
+    if combo.ctrl != evt.ctrl || combo.alt != evt.alt || combo.shift != evt.shift || combo.meta != evt.meta {
+        return false
+    }
+    let evt_norm = normalize_key_name(evt.key)
+    if evt_norm.is_empty() {
+        return false
+    }
+    key_combo_matches_norm(combo, evt, evt_norm)
+}
+
+priv fn push_combo_segment(mut out: std.bytes.Bytes, seg: str) {
+    if out.len() > 0u64 {
+        out.push_byte(43u8)
+    }
+    out.push_str(seg)
+}
+
+priv fn push_display_key(mut out: std.bytes.Bytes, norm: str) {
+    let bs: [u8] = norm
+    if bs.len() == 1u64 && bs[0u64] >= 97u8 && bs[0u64] <= 122u8 {
+        if out.len() > 0u64 {
+            out.push_byte(43u8)
+        }
+        out.push_byte(bs[0u64] - 32u8)
+        return
+    }
+    push_combo_segment(mut out, norm)
+}
+
+/// Formats `combo` into a deterministic human-readable shortcut label such as `"Ctrl+Shift+K"` or `"Escape"`.
+pub fn format_key_combo(combo: KeyCombo) -> str {
+    let out = std.bytes.Bytes.with_capacity(24u64)
+    if combo.ctrl {
+        push_combo_segment(mut out, "Ctrl")
+    }
+    if combo.alt {
+        push_combo_segment(mut out, "Alt")
+    }
+    if combo.shift {
+        push_combo_segment(mut out, "Shift")
+    }
+    if combo.meta {
+        push_combo_segment(mut out, "Meta")
+    }
+    let norm = normalize_key_name(combo.key)
+    if !norm.is_empty() {
+        push_display_key(mut out, norm)
+    }
+    bui_bytes_to_str(move out)
+}
+
+priv fn is_editable_blocked_norm(evt: KeyEvent, evt_norm: str) -> bool {
+    if !evt.in_editable {
+        return false
+    }
+    if evt.ctrl || evt.meta || evt.alt {
+        return false
+    }
+    evt_norm != "Escape"
+}
+
+priv fn find_binding_for_context(bindings: [KeyBinding], ctx: str, evt: KeyEvent, evt_norm: str) -> Option<KeyBinding> {
+    let i: u64 = 0u64
+    while i < bindings.len() {
+        let b = bindings[i]
+        if b.enabled && b.context == ctx && key_combo_matches_norm(b.combo, evt, evt_norm) {
+            return .Some(b.clone())
+        }
+        i = i + 1u64
+    }
+    .None
+}
+
+/// Resolves the highest-priority enabled `KeyBinding` matching `evt` across `active_contexts` with `"global"` fallback and editable-element safety.
+pub fn resolve_keymap(bindings: [KeyBinding], active_contexts: [str], evt: KeyEvent) -> Option<KeyBinding> {
+    let evt_norm = normalize_key_name(evt.key)
+    if evt_norm.is_empty() || is_editable_blocked_norm(evt, evt_norm) {
+        return .None
+    }
+    let saw_global = false
+    let i: u64 = 0u64
+    while i < active_contexts.len() {
+        let ctx = active_contexts[i]
+        if ctx == "global" {
+            saw_global = true
+        }
+        match find_binding_for_context(bindings, ctx, evt, evt_norm) {
+            .Some(hit) => return .Some(hit)
+            .None => {}
+        }
+        i = i + 1u64
+    }
+    if saw_global {
+        return .None
+    }
+    find_binding_for_context(bindings, "global", evt, evt_norm)
+}
+
+priv fn push_kbd_shortcut(mut out: std.bytes.Bytes, combo: KeyCombo) {
+    out.push_str("<kbd class=\"bui-kbd\">")
+    push_escaped_html(mut out, format_key_combo(combo))
+    out.push_str("</kbd>")
+}
+
+/// Renders an XSS-safe `<kbd class="bui-kbd">` element for `combo`.
+pub fn render_kbd_shortcut(combo: KeyCombo) -> str {
+    let out = std.bytes.Bytes.with_capacity(48u64)
+    push_kbd_shortcut(mut out, combo)
+    bui_bytes_to_str(move out)
+}
+
+priv fn push_keymap_row(mut out: std.bytes.Bytes, binding: KeyBinding) {
+    out.push_str("<dt>")
+    push_kbd_shortcut(mut out, binding.combo)
+    out.push_str("</dt><dd data-context=\"")
+    push_escaped_attr(mut out, binding.context)
+    out.push_str("\">")
+    let desc = if binding.label.is_empty() { binding.action } else { binding.label }
+    push_escaped_html(mut out, desc)
+    out.push_str("</dd>")
+}
+
+/// Renders an accessible keyboard shortcut cheatsheet listing all enabled bindings.
+pub fn render_keymap_cheatsheet(id: str, title: str, bindings: [KeyBinding]) -> str {
+    let out = std.bytes.Bytes.with_capacity(160u64 + title.len() * 2u64 + bindings.len() * 96u64)
+    out.push_str("<section id=\"")
+    push_sanitized_id(mut out, id)
+    out.push_str("\" class=\"bui-keymap-sheet\" aria-label=\"")
+    push_escaped_attr(mut out, title)
+    out.push_str("\"><h3>")
+    push_escaped_html(mut out, title)
+    out.push_str("</h3><dl class=\"bui-keymap-list\">")
+    let i: u64 = 0u64
+    while i < bindings.len() {
+        if bindings[i].enabled {
+            push_keymap_row(mut out, bindings[i])
+        }
+        i = i + 1u64
+    }
+    out.push_str("</dl></section>")
+    bui_bytes_to_str(move out)
+}

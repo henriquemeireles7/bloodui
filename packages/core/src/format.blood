@@ -1,0 +1,221 @@
+namespace bloodui.core
+
+/// Default placeholder glyph for unknown or missing values ("unknown never zero").
+pub const UNKNOWN_DASH: str = "—"
+
+priv fn unknown_text(unknown_label: str) -> str {
+    if unknown_label.is_empty() {
+        UNKNOWN_DASH
+    } else {
+        unknown_label.clone()
+    }
+}
+
+priv fn abs_i64_u64(v: i64) -> u64 {
+    if v >= 0i64 {
+        v.to_u64()
+    } else {
+        (0i64 - (v + 1i64)).to_u64() + 1u64
+    }
+}
+
+priv fn pow10_u64(decimals: u64) -> u64 {
+    match decimals {
+        0u64 => 1u64
+        1u64 => 10u64
+        2u64 => 100u64
+        3u64 => 1000u64
+        4u64 => 10000u64
+        5u64 => 100000u64
+        _ => 1000000u64
+    }
+}
+
+priv fn push_zero_padded(mut out: std.bytes.Bytes, value: u64, width: u64) {
+    let buf: [u8; 8] = [48u8; 8]
+    let rem = value
+    let pos = width
+    while pos > 0u64 {
+        pos = pos - 1u64
+        buf[pos] = 48u8 + (rem % 10u64).to_u8()
+        rem = rem / 10u64
+    }
+    out.push_bytes(buf[0u64..width])
+}
+
+/// Formats an optional `i64` metric with a unit; returns `unknown_label` or `UNKNOWN_DASH` for `.None`, never `"0"`.
+pub fn format_metric_i64(val: Option<i64>, unit: str, unknown_label: str) -> str {
+    match val {
+        .None => unknown_text(unknown_label)
+        .Some(v) => {
+            let out = std.bytes.Bytes.with_capacity(24u64 + unit.len())
+            if v < 0i64 {
+                out.push_byte(45u8)
+            }
+            out.push_u64(abs_i64_u64(v))
+            if !unit.is_empty() {
+                out.push_str(unit)
+            }
+            bytes_to_str(move out)
+        }
+    }
+}
+
+/// Formats an optional `f64` metric with fixed decimals and a unit; returns unknown for `.None` or non-finite values.
+pub fn format_metric_f64(val: Option<f64>, decimals: u64, unit: str, unknown_label: str) -> str {
+    match val {
+        .None => unknown_text(unknown_label)
+        .Some(v) => {
+            if !std.f64.is_finite(v) {
+                return unknown_text(unknown_label)
+            }
+            let d = if decimals > 6u64 { 6u64 } else { decimals }
+            let scale = pow10_u64(d)
+            let neg = v < 0.0
+            let abs_v = if neg { -v } else { v }
+            let scaled_f = abs_v * scale.to_f64() + 0.5
+            if !std.f64.is_finite(scaled_f) || scaled_f >= 18446744073709549568.0 {
+                return unknown_text(unknown_label)
+            }
+            let scaled = scaled_f.to_u64()
+            let whole = scaled / scale
+            let frac = scaled % scale
+            let out = std.bytes.Bytes.with_capacity(32u64 + unit.len())
+            if neg && scaled > 0u64 {
+                out.push_byte(45u8)
+            }
+            out.push_u64(whole)
+            if d > 0u64 {
+                out.push_byte(46u8)
+                push_zero_padded(mut out, frac, d)
+            }
+            if !unit.is_empty() {
+                out.push_str(unit)
+            }
+            bytes_to_str(move out)
+        }
+    }
+}
+
+/// Formats an optional percentage to one decimal place; returns unknown for `.None` or non-finite values.
+pub fn format_percent(val: Option<f64>, unknown_label: str) -> str {
+    format_metric_f64(val, 1u64, "%", unknown_label)
+}
+
+/// Formats an optional amount in minor currency units (cents); handles negatives cleanly and never formats `.None` as `"$0.00"`.
+pub fn format_money_cents(cents: Option<i64>, currency_symbol: str, unknown_label: str) -> str {
+    match cents {
+        .None => unknown_text(unknown_label)
+        .Some(c) => {
+            let sym = if currency_symbol.is_empty() { "$" } else { currency_symbol }
+            let mag = abs_i64_u64(c)
+            let whole = mag / 100u64
+            let frac = mag % 100u64
+            let out = std.bytes.Bytes.with_capacity(24u64 + sym.len())
+            if c < 0i64 {
+                out.push_byte(45u8)
+            }
+            out.push_str(sym)
+            out.push_u64(whole)
+            out.push_byte(46u8)
+            push_zero_padded(mut out, frac, 2u64)
+            bytes_to_str(move out)
+        }
+    }
+}
+
+/// Strips all non-digit characters from a typed OTP/verification code and truncates to `length`.
+pub fn clean_code(typed: str, length: u64) -> str {
+    if length == 0u64 {
+        return ""
+    }
+    let raw: [u8] = typed
+    let cap = if length < raw.len() { length } else { raw.len() }
+    let out = std.bytes.Bytes.with_capacity(cap)
+    let i: u64 = 0u64
+    while i < raw.len() && out.len() < length {
+        let b = raw[i]
+        if b >= 48u8 && b <= 57u8 {
+            out.push_byte(b)
+        }
+        i = i + 1u64
+    }
+    bytes_to_str(move out)
+}
+
+priv fn is_ascii_ws(b: u8) -> bool {
+    b <= 32u8 || b == 127u8
+}
+
+priv fn utf8_char_len(b: u8) -> u64 {
+    if b < 128u8 {
+        1u64
+    } else if b >= 240u8 {
+        4u64
+    } else if b >= 224u8 {
+        3u64
+    } else if b >= 192u8 {
+        2u64
+    } else {
+        1u64
+    }
+}
+
+priv fn push_initial_char(mut out: std.bytes.Bytes, raw: [u8], pos: u64) {
+    let b = raw[pos]
+    if b < 128u8 {
+        let up = if b >= 97u8 && b <= 122u8 { b - 32u8 } else { b }
+        out.push_byte(up)
+        return
+    }
+    if b < 192u8 {
+        out.push_byte(63u8)
+        return
+    }
+    let clen = utf8_char_len(b)
+    if pos + clen <= raw.len() {
+        out.push_bytes(raw[pos..(pos + clen)])
+    } else {
+        out.push_byte(63u8)
+    }
+}
+
+priv fn find_first_and_last_word(raw: [u8]) -> (Option<u64>, Option<u64>) {
+    let n = raw.len()
+    let i: u64 = 0u64
+    let first: Option<u64> = .None
+    let last: Option<u64> = .None
+    let in_word = false
+    while i < n {
+        let ws = is_ascii_ws(raw[i])
+        if !ws && !in_word {
+            match first {
+                .None => first = .Some(i)
+                .Some(_) => last = .Some(i)
+            }
+            in_word = true
+        } else if ws {
+            in_word = false
+        }
+        i = i + 1u64
+    }
+    (first, last)
+}
+
+/// Extracts uppercase ASCII or UTF-8 byte-safe initials from the first and last words of `name`, falling back to `"?"`.
+pub fn initials_of(name: str) -> str {
+    let raw: [u8] = name
+    let words = find_first_and_last_word(raw)
+    match words.0 {
+        .None => "?"
+        .Some(first_pos) => {
+            let out = std.bytes.Bytes.with_capacity(8u64)
+            push_initial_char(mut out, raw, first_pos)
+            match words.1 {
+                .Some(last_pos) => push_initial_char(mut out, raw, last_pos)
+                .None => {}
+            }
+            bytes_to_str(move out)
+        }
+    }
+}

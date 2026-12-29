@@ -1,0 +1,240 @@
+namespace bloodui.core
+
+/// Configuration properties for `render_checkbox`.
+/// `indeterminate: true` renders the mixed state and takes precedence over `checked`.
+@derive(Eq, Show)
+pub struct CheckboxProps {
+    pub id: str = ""
+    pub name: str = ""
+    pub label: str = ""
+    pub value: str = "on"
+    pub checked: bool = false
+    pub indeterminate: bool = false
+    pub disabled: bool = false
+    pub required: bool = false
+    pub hint: str = ""
+    pub error: str = ""
+}
+
+/// Configuration properties for `render_switch` (an on/off checkbox exposed as `role="switch"`).
+@derive(Eq, Show)
+pub struct SwitchProps {
+    pub id: str = ""
+    pub name: str = ""
+    pub label: str = ""
+    pub value: str = "on"
+    pub checked: bool = false
+    pub disabled: bool = false
+    pub required: bool = false
+    pub hint: str = ""
+    pub error: str = ""
+}
+
+/// Single choice inside `RadioGroupProps`.
+@derive(Eq, Show)
+pub struct RadioOption {
+    pub value: str
+    pub label: str
+    pub hint: str = ""
+    pub disabled: bool = false
+}
+
+/// Configuration properties for `render_radio_group`.
+/// An empty `selected` means no option starts checked; with duplicate values only the first match is checked.
+@derive(Eq, Show)
+pub struct RadioGroupProps {
+    pub id: str = ""
+    pub name: str = ""
+    pub label: str = ""
+    pub selected: str = ""
+    pub options: Vec<RadioOption> = []
+    pub hint: str = ""
+    pub error: str = ""
+    pub required: bool = false
+    pub disabled: bool = false
+}
+
+priv fn push_toggle_open(mut out: std.bytes.Bytes, kind: str, sid: str, name: str, value: str) {
+    out.push_str("<div class=\"bui-field bui-choice-field\"><div class=\"")
+    out.push_str(kind)
+    out.push_str("\"><input id=\"")
+    out.push_str(sid)
+    out.push_str("\" name=\"")
+    push_field_name_attr(mut out, name, sid)
+    out.push_str("\" type=\"checkbox\" class=\"")
+    out.push_str(kind)
+    out.push_str("-input\" value=\"")
+    if value.is_empty() {
+        out.push_str("on")
+    } else {
+        push_escaped_attr(mut out, value)
+    }
+    out.push_str("\"")
+}
+
+priv fn push_choice_label(mut out: std.bytes.Bytes, sid: str, label: str) {
+    out.push_str("<label class=\"bui-choice-label\" for=\"")
+    out.push_str(sid)
+    out.push_str("\">")
+    push_escaped_html(mut out, label)
+    out.push_str("</label>")
+}
+
+priv fn push_toggle_close(
+    mut out: std.bytes.Bytes,
+    sid: str,
+    label: str,
+    disabled: bool,
+    required: bool,
+    hint: str,
+    error: str,
+) {
+    if disabled {
+        out.push_str(" disabled")
+    }
+    push_validation_attrs(mut out, sid, hint, error, required)
+    out.push_str("/>")
+    push_choice_label(mut out, sid, label)
+    out.push_str("</div>")
+    push_field_feedback(mut out, sid, hint, error)
+}
+
+priv fn toggle_capacity(label: str, value: str, hint: str, error: str) -> u64 {
+    320u64 + label.len() + value.len() + hint.len() + error.len()
+}
+
+/// Renders a native checkbox with a visible `<label for>`, hint/error `aria-describedby` wiring, and an
+/// optional mixed state (`data-indeterminate="true"` + `aria-checked="mixed"`). Needs no JavaScript.
+pub fn render_checkbox(props: CheckboxProps) -> str {
+    let sid = sanitize_id(props.id)
+    let out = std.bytes.Bytes.with_capacity(toggle_capacity(props.label, props.value, props.hint, props.error))
+    push_toggle_open(mut out, "bui-checkbox", sid, props.name, props.value)
+    if props.indeterminate {
+        out.push_str(" data-indeterminate=\"true\" aria-checked=\"mixed\"")
+    } else if props.checked {
+        out.push_str(" checked")
+    }
+    push_toggle_close(mut out, sid, props.label, props.disabled, props.required, props.hint, props.error)
+    bytes_to_str(move out)
+}
+
+/// Renders an on/off switch as a native checkbox with `role="switch"` and a matching `aria-checked`.
+pub fn render_switch(props: SwitchProps) -> str {
+    let sid = sanitize_id(props.id)
+    let out = std.bytes.Bytes.with_capacity(toggle_capacity(props.label, props.value, props.hint, props.error))
+    push_toggle_open(mut out, "bui-switch", sid, props.name, props.value)
+    if props.checked {
+        out.push_str(" role=\"switch\" aria-checked=\"true\" checked")
+    } else {
+        out.push_str(" role=\"switch\" aria-checked=\"false\"")
+    }
+    push_toggle_close(mut out, sid, props.label, props.disabled, props.required, props.hint, props.error)
+    bytes_to_str(move out)
+}
+
+priv fn push_radio_option_id(mut out: std.bytes.Bytes, prefix: str, idx: u64) {
+    out.push_str(prefix)
+    out.push_u64(idx)
+}
+
+/// Per-group strings computed once and shared by every option: `{sid}-opt-` and the escaped `name` attr run.
+priv struct RadioGroupParts {
+    prefix: str
+    mid: str
+}
+
+priv fn radio_group_parts(sid: str, name: str) -> RadioGroupParts {
+    let prefix = std.bytes.Bytes.with_capacity(sid.len() + 8u64)
+    prefix.push_str(sid)
+    prefix.push_str("-opt-")
+    let mid = std.bytes.Bytes.with_capacity(name.len() + sid.len() + 64u64)
+    mid.push_str("\" name=\"")
+    push_field_name_attr(mut mid, name, sid)
+    mid.push_str("\" type=\"radio\" class=\"bui-radio-input\" value=\"")
+    RadioGroupParts { prefix: bytes_to_str(move prefix), mid: bytes_to_str(move mid) }
+}
+
+priv fn push_radio_input(mut out: std.bytes.Bytes, parts: RadioGroupParts, idx: u64, opt: RadioOption, required: bool) {
+    out.push_str("<div class=\"bui-radio\"><input id=\"")
+    push_radio_option_id(mut out, parts.prefix, idx)
+    out.push_str(parts.mid)
+    push_escaped_attr(mut out, opt.value)
+    out.push_str("\"")
+    if opt.disabled {
+        out.push_str(" disabled")
+    }
+    if required {
+        out.push_str(" required")
+    }
+    if !opt.hint.is_empty() {
+        out.push_str(" aria-describedby=\"")
+        push_radio_option_id(mut out, parts.prefix, idx)
+        out.push_str("-hint\"")
+    }
+}
+
+priv fn push_radio_option(mut out: std.bytes.Bytes, parts: RadioGroupParts, idx: u64, opt: RadioOption, is_sel: bool, required: bool) {
+    push_radio_input(mut out, parts, idx, opt, required)
+    if is_sel {
+        out.push_str(" checked")
+    }
+    out.push_str("/><label class=\"bui-choice-label\" for=\"")
+    push_radio_option_id(mut out, parts.prefix, idx)
+    out.push_str("\">")
+    push_escaped_html(mut out, opt.label)
+    out.push_str("</label>")
+    if !opt.hint.is_empty() {
+        out.push_str("<span id=\"")
+        push_radio_option_id(mut out, parts.prefix, idx)
+        out.push_str("-hint\" class=\"bui-hint bui-choice-hint\">")
+        push_escaped_html(mut out, opt.hint)
+        out.push_str("</span>")
+    }
+    out.push_str("</div>")
+}
+
+priv fn push_radio_group_open(mut out: std.bytes.Bytes, sid: str, props: RadioGroupProps) {
+    out.push_str("<fieldset id=\"")
+    out.push_str(sid)
+    out.push_str("\" class=\"bui-field bui-radio-group\" role=\"radiogroup\"")
+    if props.required {
+        out.push_str(" aria-required=\"true\"")
+    }
+    if props.disabled {
+        out.push_str(" disabled")
+    }
+    push_validation_attrs(mut out, sid, props.hint, props.error, false)
+    out.push_str("><legend class=\"bui-label\">")
+    push_escaped_html(mut out, props.label)
+    out.push_str("</legend><div class=\"bui-radio-options\">")
+}
+
+/// Up-front buffer estimate (fixed markup per option plus shared id/name runs); long labels may still regrow once.
+priv fn radio_group_capacity(parts: RadioGroupParts, props: RadioGroupProps) -> u64 {
+    let per_option = 224u64 + parts.prefix.len() * 3u64 + parts.mid.len()
+    320u64 + props.label.len() + props.hint.len() + props.error.len() + props.options.len() * per_option
+}
+
+/// Renders a `<fieldset role="radiogroup">` with a `<legend>`, one native radio + `<label for>` per option,
+/// index-based option ids (unique even for duplicate values), and group-level hint/error wiring.
+pub fn render_radio_group(props: RadioGroupProps) -> str {
+    let sid = sanitize_id(props.id)
+    let parts = radio_group_parts(sid, props.name)
+    let out = std.bytes.Bytes.with_capacity(radio_group_capacity(parts, props))
+    push_radio_group_open(mut out, sid, props)
+    let has_sel = !props.selected.is_empty()
+    let i: u64 = 0u64
+    while i < props.options.len() {
+        let opt = props.options[i]
+        let is_sel = has_sel && opt.value == props.selected
+        if is_sel {
+            has_sel = false
+        }
+        push_radio_option(mut out, parts, i, opt, is_sel, props.required)
+        i = i + 1u64
+    }
+    out.push_str("</div>")
+    push_field_messages(mut out, sid, props.hint, props.error)
+    out.push_str("</fieldset>")
+    bytes_to_str(move out)
+}

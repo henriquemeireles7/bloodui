@@ -1,0 +1,56 @@
+namespace {{NAMESPACE}}
+
+/// Strips all non-digit characters from a typed OTP/verification code and truncates to `length`.
+pub fn clean_code(typed: str, length: u64) -> str {
+    if length == 0u64 {
+        return ""
+    }
+    let raw: [u8] = typed
+    let cap = if length < raw.len() { length } else { raw.len() }
+    let out = std.bytes.Bytes.with_capacity(cap)
+    let i: u64 = 0u64
+    while i < raw.len() && out.len() < length {
+        let b = raw[i]
+        if b >= 48u8 && b <= 57u8 {
+            out.push_byte(b)
+        }
+        i = i + 1u64
+    }
+    bui_bytes_to_str(move out)
+}
+
+/// Configuration properties for `render_code_input` (one-time verification code input).
+@derive(Eq, Show)
+pub struct CodeInputProps {
+    pub id: str = ""
+    pub name: str = ""
+    pub label: str = ""
+    pub value: str = ""
+    pub length: u64 = 6u64
+    pub hint: str = ""
+    pub error: str = ""
+    pub required: bool = false
+}
+
+/// Renders a single numeric OTP input (`type="text"`, `inputmode="numeric"`, `autocomplete="one-time-code"`).
+pub fn render_code_input(props: CodeInputProps) -> str {
+    let sid = sanitize_id(props.id)
+    let fname = bui_field_name_attr(props.name, sid)
+    let len = if props.length == 0u64 { 6u64 } else if props.length > 12u64 { 12u64 } else { props.length }
+    let cleaned = clean_code(props.value, len)
+    let out = std.bytes.Bytes.with_capacity(288u64 + props.label.len() + len)
+    bui_push_field_open(mut out, sid, props.label)
+    out.push_str("<input id=\"")
+    out.push_str(sid)
+    out.push_str("\" name=\"")
+    out.push_str(fname)
+    out.push_str("\" type=\"text\" inputmode=\"numeric\" autocomplete=\"one-time-code\" maxlength=\"")
+    out.push_u64(len)
+    out.push_str("\" class=\"bui-input bui-code-input\" data-bui-component=\"code-input\" value=\"")
+    out.push_str(cleaned)
+    out.push_str("\"")
+    bui_push_validation_attrs(mut out, sid, props.hint, props.error, props.required)
+    out.push_str("/>")
+    bui_push_field_feedback(mut out, sid, props.hint, props.error)
+    bui_bytes_to_str(move out)
+}

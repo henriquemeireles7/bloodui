@@ -1,0 +1,86 @@
+namespace bloodui.registry_parity
+
+// registry/lib/escape.blood vs packages/core/src/escape.blood + lib.blood:
+// every shared function must return byte-identical output for every input.
+
+priv fn pushed(prefix: str, s: str, which: u64, registry: bool) -> str {
+    let out = std.bytes.Bytes.with_capacity(64u64)
+    out.push_str(prefix)
+    if registry {
+        match which {
+            0u64 => push_escaped_html(mut out, s)
+            1u64 => push_escaped_attr(mut out, s)
+            _ => push_sanitized_id(mut out, s)
+        }
+    } else {
+        match which {
+            0u64 => bloodui.core.push_escaped_html(mut out, s)
+            1u64 => bloodui.core.push_escaped_attr(mut out, s)
+            _ => bloodui.core.push_sanitized_id(mut out, s)
+        }
+    }
+    str_of_bytes(out.view_of())
+}
+
+test "escape_html, escape_attr and push_escaped_* are byte-identical on hostile text" {
+    let all = hostile_texts()
+    for u in hostile_urls() {
+        all.push(u.clone())
+    }
+    for s in all {
+        let h = escape_html(s)
+        assert h == bloodui.core.escape_html(s)
+        let a = escape_attr(s)
+        assert a == bloodui.core.escape_attr(s)
+        assert !h.contains("<") && !h.contains(">") && !h.contains("\"") && !h.contains("'")
+        assert !a.contains("`") && !a.contains("\"")
+        // A non-empty prefix proves both push_* variants append rather than overwrite.
+        assert pushed("p:", s, 0u64, true) == pushed("p:", s, 0u64, false)
+        assert pushed("p:", s, 1u64, true) == pushed("p:", s, 1u64, false)
+        assert pushed("p:", s, 0u64, true) == "p:${h}"
+    }
+}
+
+test "sanitize_url is byte-identical and neutralizes every unsafe scheme" {
+    for u in hostile_urls() {
+        let r = sanitize_url(u)
+        assert r == bloodui.core.sanitize_url(u)
+        let lo = ascii_lower_str(r)
+        assert !lo.starts_with("javascript:") && !lo.starts_with("vbscript:") && !lo.starts_with("data:")
+        assert !lo.starts_with("file:") && !lo.starts_with("//") && !lo.starts_with("\\") && !lo.starts_with("/\\")
+        assert !lo.contains("javascript:")
+    }
+    assert sanitize_url("JaVaScRiPt:alert(1)") == "#"
+    assert sanitize_url("  \t javascript:alert(1)") == "#"
+    assert sanitize_url("https://e.com/a b") == "#"
+    assert sanitize_url("https://e.com/a\tb") == "#"
+    assert sanitize_url("/docs/a b?c=\"d\"") == "#"
+    assert sanitize_url("  https://example.com/a  ") == "https://example.com/a"
+    assert sanitize_url("https://example.com/a") == "https://example.com/a"
+    assert bloodui.core.sanitize_url("https://e.com/a b") == "#"
+    assert bloodui.core.sanitize_url("https://e.com/a\tb") == "#"
+}
+
+test "sanitize_id, push_sanitized_id and enum helpers are byte-identical" {
+    let all = hostile_ids()
+    for t in hostile_texts() {
+        all.push(t.clone())
+    }
+    for s in all {
+        let r = sanitize_id(s)
+        assert r == bloodui.core.sanitize_id(s)
+        assert pushed("x", s, 2u64, true) == pushed("x", s, 2u64, false)
+        assert pushed("x", s, 2u64, true) == "x${r}"
+        assert !r.is_empty()
+        assert escape_attr(r) == r
+    }
+    assert UNKNOWN_DASH == bloodui.core.UNKNOWN_DASH
+    assert tone_attr(.Neutral) == bloodui.core.tone_attr(.Neutral)
+    assert tone_attr(.Accent) == bloodui.core.tone_attr(.Accent)
+    assert tone_attr(.Success) == bloodui.core.tone_attr(.Success)
+    assert tone_attr(.Warning) == bloodui.core.tone_attr(.Warning)
+    assert tone_attr(.Danger) == bloodui.core.tone_attr(.Danger)
+    assert heading_tag(.H2) == bloodui.core.heading_tag(.H2)
+    assert heading_tag(.H3) == bloodui.core.heading_tag(.H3)
+    assert heading_tag(.H4) == bloodui.core.heading_tag(.H4)
+}

@@ -1,0 +1,50 @@
+namespace bloodui.themes
+
+test "onboard CSS ships in component and all preset stylesheets with mobile and reduced-motion rules" {
+    let css = emit_onboard_css()
+    assert emit_component_css().contains(css)
+    for id in all_preset_ids() {
+        assert emit_theme_css(id).contains(css)
+        assert emit_custom_theme_css(preset_tokens(id)).contains(css)
+    }
+    assert css.contains(".bui-onboard {")
+    assert css.contains(".bui-onboard-banner {")
+    assert css.contains(".bui-onboard-steps {")
+    assert css.contains(".bui-onboard-step[data-state=\"current\"]")
+    assert css.contains(".bui-onboard-step[data-state=\"done\"]")
+    assert css.contains("min-height: 44px; min-width: 44px;")
+    assert css.contains("@media (max-width: 640px)")
+    assert css.contains("@media (prefers-reduced-motion: reduce)")
+    assert !css.contains("transition: all")
+}
+
+test "onboard CSS uses only defined --bui tokens and AA-verified light/dark pairs" {
+    let css = emit_onboard_css()
+    let vars = emit_preset_vars_css(.Paper)
+    let raw: [u8] = css
+    let i: u64 = 0u64
+    while i + 6u64 < raw.len() {
+        if css[i..i + 6u64] == "--bui-" {
+            let j = i + 6u64
+            while j < raw.len() && raw[j] != 41u8 {
+                j = j + 1u64
+            }
+            assert vars.contains("${css[i..j]}:")
+            i = j
+        } else {
+            i = i + 1u64
+        }
+    }
+    for id in all_preset_ids() {
+        let t = preset_tokens(id)
+        let light = palette_for(t, .Light)
+        let dark = palette_for(t, .Dark)
+        let ok_l_text = try { contrast_ratio(light.text, light.surface)? >= 4.5 } catch { _ => false }
+        let ok_d_text = try { contrast_ratio(dark.text, dark.surface)? >= 4.5 } catch { _ => false }
+        let ok_l_acc = try { contrast_ratio(light.accent_ink, light.accent)? >= 4.5 } catch { _ => false }
+        let ok_d_acc = try { contrast_ratio(dark.accent_ink, dark.accent)? >= 4.5 } catch { _ => false }
+        let ok_l_suc = try { contrast_ratio(light.success_ink, light.success)? >= 4.5 } catch { _ => false }
+        let ok_d_suc = try { contrast_ratio(dark.success_ink, dark.success)? >= 4.5 } catch { _ => false }
+        assert ok_l_text && ok_d_text && ok_l_acc && ok_d_acc && ok_l_suc && ok_d_suc
+    }
+}

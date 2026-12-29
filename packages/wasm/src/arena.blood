@@ -1,0 +1,535 @@
+namespace bloodui.wasm
+
+priv struct ArenaCursor {
+    pos: u64,
+    overflow: bool,
+}
+
+@inline(always)
+priv fn cursor_new() -> ArenaCursor {
+    ArenaCursor { pos: 0u64, overflow: false }
+}
+
+@inline(always)
+priv fn cursor_finish(c: ArenaCursor) -> i32 {
+    if c.overflow || c.pos > 2147483647u64 {
+        return -1i32
+    }
+    c.pos.to_i32()
+}
+
+@inline(always)
+priv fn write_byte(mut dst: [u8], mut c: ArenaCursor, b: u8) {
+    if c.overflow || c.pos >= dst.len() {
+        c.overflow = true
+        return
+    }
+    dst[c.pos] = b
+    c.pos = c.pos + 1u64
+}
+
+priv fn write_bytes(mut dst: [u8], mut c: ArenaCursor, src: [u8]) {
+    let n = src.len()
+    if c.overflow || c.pos > dst.len() || n > dst.len() - c.pos {
+        c.overflow = true
+        return
+    }
+    let i: u64 = 0u64
+    while i < n {
+        dst[c.pos + i] = src[i]
+        i = i + 1u64
+    }
+    c.pos = c.pos + n
+}
+
+@inline(always)
+priv fn write_str(mut dst: [u8], mut c: ArenaCursor, s: str) {
+    let raw: [u8] = s
+    write_bytes(mut dst, mut c, raw)
+}
+
+@inline(always)
+priv fn write_entity(mut dst: [u8], mut c: ArenaCursor, b: u8) {
+    match b {
+        38u8 => write_str(mut dst, mut c, "&amp;")
+        60u8 => write_str(mut dst, mut c, "&lt;")
+        62u8 => write_str(mut dst, mut c, "&gt;")
+        34u8 => write_str(mut dst, mut c, "&quot;")
+        39u8 => write_str(mut dst, mut c, "&#39;")
+        96u8 => write_str(mut dst, mut c, "&#96;")
+        _ => write_byte(mut dst, mut c, b)
+    }
+}
+
+@inline(always)
+priv fn is_html_esc_byte(b: u8) -> bool {
+    b == 38u8 || b == 60u8 || b == 62u8 || b == 34u8 || b == 39u8 || b == 96u8
+}
+
+priv fn write_escaped_bytes(mut dst: [u8], mut c: ArenaCursor, src: [u8]) {
+    let n = src.len()
+    let seg_start: u64 = 0u64
+    let i: u64 = 0u64
+    while i < n {
+        if c.overflow {
+            return
+        }
+        let b = src[i]
+        if is_html_esc_byte(b) {
+            if i > seg_start {
+                write_bytes(mut dst, mut c, src[seg_start..i])
+            }
+            write_entity(mut dst, mut c, b)
+            seg_start = i + 1u64
+        }
+        i = i + 1u64
+    }
+    if seg_start < n {
+        write_bytes(mut dst, mut c, src[seg_start..n])
+    }
+}
+
+@inline(always)
+priv fn ascii_lower_byte(b: u8) -> u8 {
+    if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
+}
+
+priv fn starts_with_icase(raw: [u8], prefix: [u8]) -> bool {
+    let plen = prefix.len()
+    if raw.len() < plen {
+        return false
+    }
+    let i: u64 = 0u64
+    while i < plen {
+        if ascii_lower_byte(raw[i]) != prefix[i] {
+            return false
+        }
+        i = i + 1u64
+    }
+    true
+}
+
+priv fn trim_url_slice(raw: [u8]) -> [u8] {
+    let start: u64 = 0u64
+    let end = raw.len()
+    while start < end && raw[start] <= 32u8 {
+        start = start + 1u64
+    }
+    while end > start && raw[end - 1u64] <= 32u8 {
+        end = end - 1u64
+    }
+    raw[start..end]
+}
+
+priv fn is_allowed_scheme(raw: [u8]) -> bool {
+    starts_with_icase(raw, "https://")
+        || starts_with_icase(raw, "http://")
+        || starts_with_icase(raw, "mailto:")
+}
+
+@inline(always)
+priv fn is_bad_scheme_at(raw: [u8], i: u64, b: u8) -> bool {
+    b == 58u8 || (b == 38u8 && i + 1u64 < raw.len() && raw[i + 1u64] == 35u8)
+}
+
+@inline(always)
+priv fn is_url_path_delim(b: u8) -> bool {
+    b == 47u8 || b == 63u8 || b == 35u8
+}
+
+priv fn is_safe_url(raw: [u8]) -> bool {
+    let n = raw.len()
+    if n == 0u64 {
+        return false
+    }
+    let b0 = raw[0u64]
+    if b0 == 92u8 {
+        return false
+    }
+    if b0 == 47u8 && n > 1u64 && (raw[1u64] == 47u8 || raw[1u64] == 92u8) {
+        return false
+    }
+    let in_scheme = !(b0 == 47u8 || b0 == 35u8 || is_allowed_scheme(raw))
+    let i: u64 = 0u64
+    while i < n {
+        let b = raw[i]
+        if b < 32u8 || b == 127u8 {
+            return false
+        }
+        if in_scheme && is_bad_scheme_at(raw, i, b) {
+            return false
+        }
+        if in_scheme && is_url_path_delim(b) {
+            in_scheme = false
+        }
+        i = i + 1u64
+    }
+    true
+}
+
+@inline(always)
+priv fn is_ascii_id_char(b: u8) -> bool {
+    if b == 45u8 || b == 95u8 {
+        return true
+    }
+    if b >= 48u8 && b <= 57u8 {
+        return true
+    }
+    let lo = ascii_lower_byte(b)
+    lo >= 97u8 && lo <= 122u8
+}
+
+priv fn write_sanitized_id(mut dst: [u8], mut c: ArenaCursor, src: [u8]) {
+    let start = c.pos
+    let n = src.len()
+    let i: u64 = 0u64
+    while i < n {
+        let b = src[i]
+        if is_ascii_id_char(b) {
+            write_byte(mut dst, mut c, b)
+            if c.overflow {
+                return
+            }
+        }
+        i = i + 1u64
+    }
+    if c.pos == start {
+        write_str(mut dst, mut c, "bui-id")
+    }
+}
+
+priv fn rgb_luminance(rgb: u32) -> f64 {
+    let r = ((rgb >> 16u32) & 0xFFu32).to_u8()
+    let g = ((rgb >> 8u32) & 0xFFu32).to_u8()
+    let b = (rgb & 0xFFu32).to_u8()
+    let lr = bloodui.themes.srgb_channel_linear(r)
+    let lg = bloodui.themes.srgb_channel_linear(g)
+    let lb = bloodui.themes.srgb_channel_linear(b)
+    0.2126 * lr + 0.7152 * lg + 0.0722 * lb
+}
+
+priv fn rgb_contrast_ratio(fg_rgb: u32, bg_rgb: u32) -> f64 {
+    let l1 = rgb_luminance(fg_rgb)
+    let l2 = rgb_luminance(bg_rgb)
+    let lighter = if l1 >= l2 { l1 } else { l2 }
+    let darker = if l1 >= l2 { l2 } else { l1 }
+    (lighter + 0.05) / (darker + 0.05)
+}
+
+/// Returns the ABI version of the `bloodui.wasm` fixed-arena module.
+pub fn arena_abi_version() -> i32 {
+    1i32
+}
+
+/// Computes the WCAG 2.2 contrast ratio scaled by 100 and rounded to nearest integer (`[100, 2100]`).
+pub fn arena_contrast_ratio_x100(fg_rgb: u32, bg_rgb: u32) -> i32 {
+    let ratio = rgb_contrast_ratio(fg_rgb, bg_rgb)
+    (ratio * 100.0 + 0.5).to_i32()
+}
+
+/// Returns the WCAG 2.2 compliance tier (`3`=AAA, `2`=AA Normal, `1`=AA Large, `0`=Fail).
+pub fn arena_wcag_level(fg_rgb: u32, bg_rgb: u32) -> i32 {
+    let ratio = rgb_contrast_ratio(fg_rgb, bg_rgb)
+    if ratio >= 7.0 {
+        return 3i32
+    }
+    if ratio >= 4.5 {
+        return 2i32
+    }
+    if ratio >= 3.0 {
+        return 1i32
+    }
+    0i32
+}
+
+/// Picks whichever foreground ink (`#FFFFFF` or `#111318`) achieves higher WCAG contrast on `bg_rgb`.
+pub fn arena_pick_ink_rgb(bg_rgb: u32) -> u32 {
+    let white: u32 = 0x00FFFFFFu32
+    let dark_ink: u32 = 0x00111318u32
+    let r_white = rgb_contrast_ratio(white, bg_rgb)
+    let r_dark = rgb_contrast_ratio(dark_ink, bg_rgb)
+    if r_white >= r_dark { white } else { dark_ink }
+}
+
+/// Escapes HTML special characters (`&`, `<`, `>`, `"`, `'`, `` ` ``) directly into `dst`.
+pub fn arena_escape_html(src: [u8], mut dst: [u8]) -> i32 {
+    let c = cursor_new()
+    write_escaped_bytes(mut dst, mut c, src)
+    cursor_finish(c)
+}
+
+/// Sanitizes a URL directly into `dst`, replacing control bytes and unsafe schemes with `"#"`.
+pub fn arena_sanitize_url(src: [u8], mut dst: [u8]) -> i32 {
+    let c = cursor_new()
+    let slice = trim_url_slice(src)
+    if slice.len() > 0u64 && is_safe_url(slice) {
+        write_bytes(mut dst, mut c, slice)
+        return cursor_finish(c)
+    }
+    write_str(mut dst, mut c, "#")
+    cursor_finish(c)
+}
+
+/// Sanitizes an HTML element ID (`[A-Za-z0-9_-]`) directly into `dst`, defaulting to `"bui-id"`.
+pub fn arena_sanitize_id(src: [u8], mut dst: [u8]) -> i32 {
+    let c = cursor_new()
+    write_sanitized_id(mut dst, mut c, src)
+    cursor_finish(c)
+}
+
+priv fn button_variant_class(variant: i32) -> str {
+    match variant {
+        1i32 => "bui-btn bui-btn--secondary"
+        2i32 => "bui-btn bui-btn--ghost"
+        3i32 => "bui-btn bui-btn--danger"
+        _ => "bui-btn bui-btn--primary"
+    }
+}
+
+priv fn tone_attr_from_i32(tone: i32) -> str {
+    let t: bloodui.core.Tone = match tone {
+        1i32 => .Accent
+        2i32 => .Success
+        3i32 => .Warning
+        4i32 => .Danger
+        _ => .Neutral
+    }
+    bloodui.core.tone_attr(t)
+}
+
+priv fn alert_tone_from_i32(tone: i32) -> str {
+    match tone {
+        1i32 => "success"
+        2i32 => "warning"
+        3i32 => "danger"
+        _ => "info"
+    }
+}
+
+priv fn alert_role_from_i32(tone: i32) -> str {
+    if tone == 2i32 || tone == 3i32 { "alert" } else { "status" }
+}
+
+priv fn placement_from_i32(placement: i32) -> str {
+    let p: bloodui.core.PopoverPlacement = match placement {
+        1i32 => .BottomCenter
+        2i32 => .BottomEnd
+        3i32 => .TopStart
+        4i32 => .TopCenter
+        5i32 => .TopEnd
+        6i32 => .RightStart
+        7i32 => .RightCenter
+        8i32 => .LeftStart
+        9i32 => .LeftCenter
+        _ => .BottomStart
+    }
+    bloodui.core.placement_attr(p)
+}
+
+/// Renders an accessible `<button>` directly into `dst` with sanitized ID and XSS-escaped label.
+pub fn arena_render_button(
+    id: [u8],
+    label: [u8],
+    variant: i32,
+    busy_lock: i32,
+    disabled: i32,
+    mut dst: [u8],
+) -> i32 {
+    let c = cursor_new()
+    write_str(mut dst, mut c, "<button type=\"button\" id=\"")
+    write_sanitized_id(mut dst, mut c, id)
+    write_str(mut dst, mut c, "\" class=\"")
+    write_str(mut dst, mut c, button_variant_class(variant))
+    write_str(mut dst, mut c, "\"")
+    if disabled != 0i32 {
+        write_str(mut dst, mut c, " aria-disabled=\"true\"")
+    }
+    if busy_lock != 0i32 {
+        write_str(mut dst, mut c, " data-bui-busy-lock=\"true\"")
+    }
+    write_str(mut dst, mut c, ">")
+    write_escaped_bytes(mut dst, mut c, label)
+    write_str(mut dst, mut c, "</button>")
+    cursor_finish(c)
+}
+
+/// Renders a semantic `<span class="bui-badge">` directly into `dst`.
+pub fn arena_render_badge(label: [u8], tone: i32, mut dst: [u8]) -> i32 {
+    let c = cursor_new()
+    write_str(mut dst, mut c, "<span class=\"bui-badge\" data-tone=\"")
+    write_str(mut dst, mut c, tone_attr_from_i32(tone))
+    write_str(mut dst, mut c, "\">")
+    write_escaped_bytes(mut dst, mut c, label)
+    write_str(mut dst, mut c, "</span>")
+    cursor_finish(c)
+}
+
+/// Renders an inline `<div class="bui-alert">` with live-region role directly into `dst`.
+pub fn arena_render_alert(title: [u8], msg: [u8], tone: i32, mut dst: [u8]) -> i32 {
+    let c = cursor_new()
+    write_str(mut dst, mut c, "<div class=\"bui-alert\" role=\"")
+    write_str(mut dst, mut c, alert_role_from_i32(tone))
+    write_str(mut dst, mut c, "\" data-tone=\"")
+    write_str(mut dst, mut c, alert_tone_from_i32(tone))
+    write_str(mut dst, mut c, "\"><strong class=\"bui-alert-title\">")
+    write_escaped_bytes(mut dst, mut c, title)
+    write_str(mut dst, mut c, "</strong><p>")
+    write_escaped_bytes(mut dst, mut c, msg)
+    write_str(mut dst, mut c, "</p></div>")
+    cursor_finish(c)
+}
+
+/// Renders a semantic `<section class="bui-card">` with escaped heading and body directly into `dst`.
+pub fn arena_render_card(heading: [u8], body: [u8], tone: i32, mut dst: [u8]) -> i32 {
+    let c = cursor_new()
+    write_str(mut dst, mut c, "<section class=\"bui-card\" data-tone=\"")
+    write_str(mut dst, mut c, tone_attr_from_i32(tone))
+    write_str(mut dst, mut c, "\"><h3 class=\"bui-card-title\">")
+    write_escaped_bytes(mut dst, mut c, heading)
+    write_str(mut dst, mut c, "</h3><div class=\"bui-card-body\"><p>")
+    write_escaped_bytes(mut dst, mut c, body)
+    write_str(mut dst, mut c, "</p></div></section>")
+    cursor_finish(c)
+}
+
+priv fn write_popover_trigger(mut dst: [u8], mut c: ArenaCursor, id: [u8], trigger: [u8], open: i32) {
+    write_str(mut dst, mut c, "<button type=\"button\" class=\"bui-btn bui-btn--secondary bui-popover-trigger\" id=\"")
+    write_sanitized_id(mut dst, mut c, id)
+    write_str(mut dst, mut c, "-trigger\" aria-haspopup=\"dialog\" aria-expanded=\"")
+    write_str(mut dst, mut c, if open != 0i32 { "true" } else { "false" })
+    write_str(mut dst, mut c, "\" aria-controls=\"")
+    write_sanitized_id(mut dst, mut c, id)
+    write_str(mut dst, mut c, "-panel\" data-bui-popover-trigger>")
+    write_escaped_bytes(mut dst, mut c, trigger)
+    write_str(mut dst, mut c, "</button>")
+}
+
+priv fn write_popover_panel_open(
+    mut dst: [u8],
+    mut c: ArenaCursor,
+    id: [u8],
+    trigger: [u8],
+    title: [u8],
+    pattr: str,
+    open: i32,
+) {
+    write_str(mut dst, mut c, "<div id=\"")
+    write_sanitized_id(mut dst, mut c, id)
+    write_str(mut dst, mut c, "-panel\" class=\"bui-popover-panel\" role=\"dialog\" aria-modal=\"false\"")
+    if title.len() > 0u64 {
+        write_str(mut dst, mut c, " aria-labelledby=\"")
+        write_sanitized_id(mut dst, mut c, id)
+        write_str(mut dst, mut c, "-title\"")
+    } else {
+        write_str(mut dst, mut c, " aria-label=\"")
+        if trigger.len() > 0u64 {
+            write_escaped_bytes(mut dst, mut c, trigger)
+        } else {
+            write_str(mut dst, mut c, "Popover")
+        }
+        write_str(mut dst, mut c, "\"")
+    }
+    write_str(mut dst, mut c, " data-bui-popover-panel data-placement=\"")
+    write_str(mut dst, mut c, pattr)
+    write_str(mut dst, mut c, "\"")
+    if open == 0i32 {
+        write_str(mut dst, mut c, " hidden")
+    }
+    write_str(mut dst, mut c, ">")
+}
+
+/// Renders an accessible anchored popover matching `bloodui.core.render_popover` directly into `dst`.
+pub fn arena_render_popover(
+    id: [u8],
+    trigger: [u8],
+    title: [u8],
+    body: [u8],
+    placement: i32,
+    open: i32,
+    mut dst: [u8],
+) -> i32 {
+    let c = cursor_new()
+    let pattr = placement_from_i32(placement)
+    write_str(mut dst, mut c, "<div class=\"bui-popover\" data-bui-popover data-placement=\"")
+    write_str(mut dst, mut c, pattr)
+    write_str(mut dst, mut c, "\" data-offset=\"8\">")
+    write_popover_trigger(mut dst, mut c, id, trigger, open)
+    write_popover_panel_open(mut dst, mut c, id, trigger, title, pattr, open)
+    if title.len() > 0u64 {
+        write_str(mut dst, mut c, "<div class=\"bui-popover-header\"><h3 id=\"")
+        write_sanitized_id(mut dst, mut c, id)
+        write_str(mut dst, mut c, "-title\" class=\"bui-popover-title\">")
+        write_escaped_bytes(mut dst, mut c, title)
+        write_str(mut dst, mut c, "</h3></div>")
+    }
+    write_str(mut dst, mut c, "<div class=\"bui-popover-body\"><p>")
+    write_escaped_bytes(mut dst, mut c, body)
+    write_str(mut dst, mut c, "</p></div><button type=\"button\" class=\"bui-btn bui-btn--ghost bui-popover-close\" data-bui-popover-close aria-label=\"Close\">Close</button></div></div>")
+    cursor_finish(c)
+}
+
+priv fn write_css_var(mut dst: [u8], mut c: ArenaCursor, name: str, value: str) {
+    write_str(mut dst, mut c, "  --bui-")
+    write_str(mut dst, mut c, name)
+    write_str(mut dst, mut c, ": ")
+    write_str(mut dst, mut c, value)
+    write_str(mut dst, mut c, ";\n")
+}
+
+priv fn write_palette_surface_vars(mut dst: [u8], mut c: ArenaCursor, p: bloodui.themes.ThemePalette) {
+    write_css_var(mut dst, mut c, "bg", p.bg)
+    write_css_var(mut dst, mut c, "surface", p.surface)
+    write_css_var(mut dst, mut c, "surface-elevated", p.surface_elevated)
+    write_css_var(mut dst, mut c, "border", p.border)
+    write_css_var(mut dst, mut c, "text", p.text)
+    write_css_var(mut dst, mut c, "text-muted", p.text_muted)
+}
+
+priv fn write_palette_accent_vars(mut dst: [u8], mut c: ArenaCursor, p: bloodui.themes.ThemePalette) {
+    write_css_var(mut dst, mut c, "accent", p.accent)
+    write_css_var(mut dst, mut c, "accent-ink", p.accent_ink)
+    write_css_var(mut dst, mut c, "accent-text", p.accent_text)
+    write_css_var(mut dst, mut c, "accent-secondary", p.accent_secondary)
+    write_css_var(mut dst, mut c, "accent-secondary-ink", p.accent_secondary_ink)
+}
+
+priv fn write_palette_tone_vars(mut dst: [u8], mut c: ArenaCursor, p: bloodui.themes.ThemePalette) {
+    write_css_var(mut dst, mut c, "success", p.success)
+    write_css_var(mut dst, mut c, "success-ink", p.success_ink)
+    write_css_var(mut dst, mut c, "warning", p.warning)
+    write_css_var(mut dst, mut c, "warning-ink", p.warning_ink)
+    write_css_var(mut dst, mut c, "danger", p.danger)
+    write_css_var(mut dst, mut c, "danger-ink", p.danger_ink)
+    write_css_var(mut dst, mut c, "focus-ring", p.focus_ring)
+}
+
+priv fn write_layout_vars(mut dst: [u8], mut c: ArenaCursor, t: bloodui.themes.ThemeTokens) {
+    write_css_var(mut dst, mut c, "font-display", t.font_display)
+    write_css_var(mut dst, mut c, "font-body", t.font_body)
+    write_css_var(mut dst, mut c, "font-mono", t.font_mono)
+    write_css_var(mut dst, mut c, "radius-sm", t.radius_sm)
+    write_css_var(mut dst, mut c, "radius-md", t.radius_md)
+    write_css_var(mut dst, mut c, "radius-lg", t.radius_lg)
+    write_css_var(mut dst, mut c, "shadow-sm", t.shadow_sm)
+    write_css_var(mut dst, mut c, "shadow-md", t.shadow_md)
+}
+
+priv fn preset_from_i32(preset_id: i32) -> bloodui.themes.ThemePresetId {
+    match preset_id {
+        1i32 => .Obsidian
+        2i32 => .Forest
+        _ => .Paper
+    }
+}
+
+/// Emits semantic `--bui-*` CSS variables for preset (`0=Paper, 1=Obsidian, 2=Forest`) and mode (`0=Light, 1=Dark`) directly into `dst`.
+pub fn arena_render_theme_vars(preset_id: i32, mode: i32, mut dst: [u8]) -> i32 {
+    let c = cursor_new()
+    let t = bloodui.themes.preset_tokens(preset_from_i32(preset_id))
+    let p = if mode != 0i32 { t.dark } else { t.light }
+    write_palette_surface_vars(mut dst, mut c, p)
+    write_palette_accent_vars(mut dst, mut c, p)
+    write_palette_tone_vars(mut dst, mut c, p)
+    write_layout_vars(mut dst, mut c, t)
+    cursor_finish(c)
+}

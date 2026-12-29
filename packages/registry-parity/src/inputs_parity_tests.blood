@@ -1,0 +1,150 @@
+namespace bloodui.registry_parity
+
+// registry/components/{form-field,select,contact-field,code-input,money-input,
+// checkbox,switch,radio-group}.blood vs packages/core/src/{inputs,choices,format}.blood.
+
+priv fn check_text_fields(s: str, id: str, req: bool) {
+    let reg = FieldProps {
+        id: id.clone(), name: s.clone(), label: s.clone(), value: s.clone(), placeholder: s.clone(),
+        input_type: s.clone(), hint: s.clone(), error: if req { s.clone() } else { "" }, required: req, rows: 3u64,
+    }
+    let lib = bloodui.core.FieldProps {
+        id: id.clone(), name: s.clone(), label: s.clone(), value: s.clone(), placeholder: s.clone(),
+        input_type: s.clone(), hint: s.clone(), error: if req { s.clone() } else { "" }, required: req, rows: 3u64,
+    }
+    assert_same_safe(render_text_input(reg), bloodui.core.render_text_input(lib))
+    assert_same_safe(render_textarea(reg), bloodui.core.render_textarea(lib))
+    let reg_e = FieldProps { label: s.clone(), input_type: "email" }
+    let lib_e = bloodui.core.FieldProps { label: s.clone(), input_type: "email" }
+    assert_same_safe(render_text_input(reg_e), bloodui.core.render_text_input(lib_e))
+}
+
+priv fn check_select(s: str, id: str, req: bool) {
+    let reg = render_select(SelectProps {
+        id: id.clone(), name: s.clone(), label: s.clone(), selected: s.clone(), hint: s.clone(), required: req,
+        error: if req { s.clone() } else { "" },
+        options: [SelectOption { value: s.clone(), label: s.clone() }, SelectOption { value: "b", label: s.clone(), disabled: true }],
+    })
+    let lib = bloodui.core.render_select(bloodui.core.SelectProps {
+        id: id.clone(), name: s.clone(), label: s.clone(), selected: s.clone(), hint: s.clone(), required: req,
+        error: if req { s.clone() } else { "" },
+        options: [bloodui.core.SelectOption { value: s.clone(), label: s.clone() }, bloodui.core.SelectOption { value: "b", label: s.clone(), disabled: true }],
+    })
+    assert_same_safe(reg, lib)
+}
+
+priv fn contact_purpose_pair(p: u64) -> (ContactPurpose, bloodui.core.ContactPurpose) {
+    match p {
+        0u64 => (.PersonalEmail, .PersonalEmail)
+        1u64 => (.SigninEmail, .SigninEmail)
+        2u64 => (.InviteEmail, .InviteEmail)
+        _ => (.Phone, .Phone)
+    }
+}
+
+priv fn check_contact(s: str, id: str, p: u64) {
+    let req = p % 2u64 == 0u64
+    let (rp, lp) = contact_purpose_pair(p)
+    let reg = render_contact_field(ContactFieldProps {
+        id: id.clone(), name: s.clone(), label: s.clone(), value: s.clone(), placeholder: s.clone(),
+        hint: s.clone(), error: s.clone(), required: req, purpose: rp,
+    })
+    let lib = bloodui.core.render_contact_field(bloodui.core.ContactFieldProps {
+        id: id.clone(), name: s.clone(), label: s.clone(), value: s.clone(), placeholder: s.clone(),
+        hint: s.clone(), error: s.clone(), required: req, purpose: lp,
+    })
+    assert_same_safe(reg, lib)
+}
+
+priv fn check_code_money(s: str, id: str, req: bool) {
+    let lens: Vec<u64> = [0u64, 4u64, 6u64, 12u64]
+    for n in lens {
+        assert clean_code(s, n) == bloodui.core.clean_code(s, n)
+        let reg = render_code_input(CodeInputProps {
+            id: id.clone(), name: s.clone(), label: s.clone(), value: s.clone(), length: n, hint: s.clone(), error: s.clone(), required: req,
+        })
+        let lib = bloodui.core.render_code_input(bloodui.core.CodeInputProps {
+            id: id.clone(), name: s.clone(), label: s.clone(), value: s.clone(), length: n, hint: s.clone(), error: s.clone(), required: req,
+        })
+        assert_same_safe(reg, lib)
+    }
+    let cents: Vec<i64> = [0i64, 1i64, -50i64, 1205i64, std.i64.MAX, std.i64.MIN]
+    for c in cents {
+        assert format_money_cents(.Some(c), s, s) == bloodui.core.format_money_cents(.Some(c), s, s)
+    }
+    assert format_money_cents(.None, s, s) == bloodui.core.format_money_cents(.None, s, s)
+    let reg = render_money_input(MoneyInputProps {
+        id: id.clone(), name: s.clone(), label: s.clone(), value: s.clone(), currency: s.clone(), symbol: s.clone(),
+        placeholder: s.clone(), hint: s.clone(), error: s.clone(), required: req,
+    })
+    let lib = bloodui.core.render_money_input(bloodui.core.MoneyInputProps {
+        id: id.clone(), name: s.clone(), label: s.clone(), value: s.clone(), currency: s.clone(), symbol: s.clone(),
+        placeholder: s.clone(), hint: s.clone(), error: s.clone(), required: req,
+    })
+    assert_same_safe(reg, lib)
+}
+
+priv fn check_toggles(s: str, id: str, m: u64) {
+    let on = m % 2u64 == 1u64
+    let dis = m >= 2u64
+    let reg = render_checkbox(CheckboxProps {
+        id: id.clone(), name: s.clone(), label: s.clone(), value: s.clone(), checked: on, indeterminate: m == 2u64,
+        disabled: dis, required: !on, hint: s.clone(), error: if dis { s.clone() } else { "" },
+    })
+    let lib = bloodui.core.render_checkbox(bloodui.core.CheckboxProps {
+        id: id.clone(), name: s.clone(), label: s.clone(), value: s.clone(), checked: on, indeterminate: m == 2u64,
+        disabled: dis, required: !on, hint: s.clone(), error: if dis { s.clone() } else { "" },
+    })
+    assert_same_safe(reg, lib)
+    let reg_s = render_switch(SwitchProps {
+        id: id.clone(), name: s.clone(), label: s.clone(), value: s.clone(), checked: on, disabled: dis,
+        required: !on, hint: s.clone(), error: if dis { s.clone() } else { "" },
+    })
+    let lib_s = bloodui.core.render_switch(bloodui.core.SwitchProps {
+        id: id.clone(), name: s.clone(), label: s.clone(), value: s.clone(), checked: on, disabled: dis,
+        required: !on, hint: s.clone(), error: if dis { s.clone() } else { "" },
+    })
+    assert_same_safe(reg_s, lib_s)
+}
+
+priv fn check_radio(s: str, id: str, m: u64) {
+    let pick = if m == 0u64 { s.clone() } else if m == 1u64 { "b" } else { "" }
+    let reg = render_radio_group(RadioGroupProps {
+        id: id.clone(), name: s.clone(), label: s.clone(), selected: pick.clone(), hint: s.clone(),
+        error: if m == 2u64 { s.clone() } else { "" }, required: m == 1u64, disabled: m == 3u64,
+        options: [
+            RadioOption { value: s.clone(), label: s.clone(), hint: s.clone() },
+            RadioOption { value: "b", label: "B", disabled: true },
+            RadioOption { value: "", label: s.clone() },
+        ],
+    })
+    let lib = bloodui.core.render_radio_group(bloodui.core.RadioGroupProps {
+        id: id.clone(), name: s.clone(), label: s.clone(), selected: pick.clone(), hint: s.clone(),
+        error: if m == 2u64 { s.clone() } else { "" }, required: m == 1u64, disabled: m == 3u64,
+        options: [
+            bloodui.core.RadioOption { value: s.clone(), label: s.clone(), hint: s.clone() },
+            bloodui.core.RadioOption { value: "b", label: "B", disabled: true },
+            bloodui.core.RadioOption { value: "", label: s.clone() },
+        ],
+    })
+    assert_same_safe(reg, lib)
+}
+
+test "form fields, select, contact, code, money, checkbox, switch and radio render byte-identical HTML" {
+    let pairs = hostile_text_id_pairs()
+    let i: u64 = 0u64
+    while i < pairs.len() {
+        let (s, id) = pairs[i]
+        let m: u64 = 0u64
+        while m < 4u64 {
+            check_contact(s, id, m)
+            check_toggles(s, id, m)
+            check_radio(s, id, m)
+            m = m + 1u64
+        }
+        check_text_fields(s, id, i % 2u64 == 0u64)
+        check_select(s, id, i % 2u64 == 1u64)
+        check_code_money(s, id, i % 2u64 == 0u64)
+        i = i + 1u64
+    }
+}

@@ -1,0 +1,101 @@
+namespace bloodui.core
+
+test "render_onboard renders 3 default steps, demo banner, ARIA landmark, and dismiss button" {
+    let html = render_onboard(OnboardProps {})
+    assert html.contains("<section class=\"bui-onboard\" id=\"bui-onboard\" role=\"region\" aria-labelledby=\"bui-onboard-title\" data-bui-onboard data-demo=\"true\">")
+    assert html.contains("role=\"status\" aria-live=\"polite\" data-bui-demo-banner")
+    assert html.contains("Demo workspace")
+    assert html.contains("data-bui-onboard-action=\"reset-demo\">Reset demo</button>")
+    assert html.contains("data-bui-onboard-action=\"start-blank\">Start blank</button>")
+    assert html.contains("<h2 id=\"bui-onboard-title\" class=\"bui-onboard-title\">Get started in 3 steps</h2>")
+    assert html.contains("1 of 3 complete")
+    assert html.contains("data-bui-onboard-dismiss data-bui-close aria-label=\"Dismiss onboarding\" aria-controls=\"bui-onboard\"")
+    assert html.contains("<ol class=\"bui-onboard-steps\" aria-label=\"Onboarding steps\">")
+    assert html.contains("id=\"bui-onboard-step-sample\"")
+    assert html.contains("data-state=\"done\"")
+    assert html.contains("data-state=\"current\"")
+    assert html.contains("aria-current=\"step\"")
+    assert html.contains("data-state=\"pending\"")
+}
+
+test "render_onboard supports dismissed state, non-demo mode, non-dismissible mode, and action links" {
+    let html = render_onboard(OnboardProps {
+        id: "first-run",
+        heading: "Launch Checklist",
+        heading_level: .H3,
+        subtitle: "Finish setup in under a minute.",
+        demo_mode: false,
+        dismissible: false,
+        dismissed: true,
+        steps: [
+            OnboardStep {
+                id: "s1",
+                title: "Create workspace",
+                description: "Seed initial state.",
+                state: .Done,
+                action_label: "Review",
+                action_href: "/workspace",
+            },
+            OnboardStep {
+                id: "s2",
+                title: "Connect tool",
+                description: "Run doctor check.",
+                state: .Current,
+                action_label: "Connect",
+                action_href: "/connect",
+            },
+            OnboardStep {
+                id: "s3",
+                title: "Ship first task",
+                state: .Pending,
+                action_label: "Run action",
+            },
+        ],
+    })
+    assert html.contains("id=\"first-run\"")
+    assert html.contains("data-demo=\"false\" data-dismissed=\"true\" hidden>")
+    assert !html.contains("data-bui-demo-banner")
+    assert !html.contains("data-bui-onboard-dismiss")
+    assert html.contains("<h3 id=\"first-run-title\" class=\"bui-onboard-title\">Launch Checklist</h3>")
+    assert html.contains("Finish setup in under a minute.")
+    assert html.contains("href=\"/connect\"")
+    assert html.contains("class=\"bui-btn bui-btn--primary bui-onboard-step-cta\"")
+    assert html.contains("<button type=\"button\" class=\"bui-btn bui-btn--ghost bui-onboard-step-cta\" data-bui-onboard-action=\"step\">Run action</button>")
+}
+
+test "render_onboard escapes HTML, attributes, IDs, and blocks unsafe URLs" {
+    let html = render_onboard(OnboardProps {
+        id: "bad\" id><script>",
+        heading: "<b>Hi</b> & 'go'",
+        subtitle: "<img src=x onerror=alert(1)>",
+        demo_mode: true,
+        demo_banner_label: "<Demo>",
+        demo_banner_message: "Use <safe> mode",
+        reset_demo_label: "Reset <now>",
+        reset_demo_href: "javascript:alert(1)",
+        start_blank_label: "Blank",
+        start_blank_href: "https://example.com/blank?a=1&b=2",
+        dismiss_label: "Close \"panel\" `now`",
+        steps: [
+            OnboardStep {
+                id: "step\"1",
+                title: "<script>xss()</script>",
+                description: "A & B < C",
+                state: .Current,
+                action_label: "Go <here>",
+                action_href: "data:text/html,<script>",
+            },
+        ],
+    })
+    assert !html.contains("<script>")
+    assert !html.contains("javascript:")
+    assert !html.contains("data:text/html")
+    assert html.contains("id=\"badidscript\"")
+    assert html.contains("&lt;b&gt;Hi&lt;/b&gt; &amp; &#39;go&#39;")
+    assert html.contains("&lt;img src=x onerror=alert(1)&gt;")
+    assert html.contains("&lt;Demo&gt;")
+    assert html.contains("href=\"#\" data-bui-onboard-action=\"reset-demo\"")
+    assert html.contains("href=\"https://example.com/blank?a=1&amp;b=2\" data-bui-onboard-action=\"start-blank\"")
+    assert html.contains("aria-label=\"Close &quot;panel&quot; &#96;now&#96;\"")
+    assert html.contains("href=\"#\" data-bui-onboard-action=\"step\">Go &lt;here&gt;</a>")
+}

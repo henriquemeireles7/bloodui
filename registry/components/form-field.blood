@@ -1,0 +1,154 @@
+namespace {{NAMESPACE}}
+
+/// Shared properties for `render_text_input` and `render_textarea`.
+@derive(Eq, Show)
+pub struct FieldProps {
+    pub id: str = ""
+    pub name: str = ""
+    pub label: str = ""
+    pub value: str = ""
+    pub placeholder: str = ""
+    pub input_type: str = "text"
+    pub hint: str = ""
+    pub error: str = ""
+    pub required: bool = false
+    pub rows: u64 = 4u64
+}
+
+priv fn ff_safe_input_type(raw: str) -> str {
+    match raw {
+        "text" => "text"
+        "email" => "email"
+        "password" => "password"
+        "search" => "search"
+        "url" => "url"
+        "tel" => "tel"
+        "number" => "number"
+        "date" => "date"
+        "time" => "time"
+        _ => "text"
+    }
+}
+
+/// Resolves a field's `name` attribute, defaulting to its sanitized `id`.
+pub fn bui_field_name_attr(name: str, sid: str) -> str {
+    if name.is_empty() { sid.clone() } else { escape_attr(name) }
+}
+
+/// Appends the opening `<div class="bui-field">` and `<label>` wrapper.
+pub fn bui_push_field_open(mut out: std.bytes.Bytes, sid: str, label: str) {
+    out.push_str("<div class=\"bui-field\"><label class=\"bui-label\" for=\"")
+    out.push_str(sid)
+    out.push_str("\">")
+    out.push_str(escape_html(label))
+    out.push_str("</label>")
+}
+
+priv fn ff_push_describedby(mut out: std.bytes.Bytes, sid: str, has_hint: bool, has_err: bool) {
+    if !has_hint && !has_err {
+        return
+    }
+    out.push_str(" aria-describedby=\"")
+    if has_hint {
+        out.push_str(sid)
+        out.push_str("-hint")
+    }
+    if has_hint && has_err {
+        out.push_byte(32u8)
+    }
+    if has_err {
+        out.push_str(sid)
+        out.push_str("-error")
+    }
+    out.push_str("\"")
+}
+
+/// Appends `required`, `aria-invalid`, and `aria-describedby` attributes for a form control.
+pub fn bui_push_validation_attrs(mut out: std.bytes.Bytes, sid: str, hint: str, error: str, required: bool) {
+    if required {
+        out.push_str(" required")
+    }
+    let has_err = !error.is_empty()
+    if has_err {
+        out.push_str(" aria-invalid=\"true\"")
+    }
+    ff_push_describedby(mut out, sid, !hint.is_empty(), has_err)
+}
+
+/// Appends optional hint and alert-role error elements and closes `<div class="bui-field">`.
+pub fn bui_push_field_feedback(mut out: std.bytes.Bytes, sid: str, hint: str, error: str) {
+    if !hint.is_empty() {
+        out.push_str("<p id=\"")
+        out.push_str(sid)
+        out.push_str("-hint\" class=\"bui-hint\">")
+        out.push_str(escape_html(hint))
+        out.push_str("</p>")
+    }
+    if !error.is_empty() {
+        out.push_str("<p id=\"")
+        out.push_str(sid)
+        out.push_str("-error\" class=\"bui-error\" role=\"alert\">")
+        out.push_str(escape_html(error))
+        out.push_str("</p>")
+    }
+    out.push_str("</div>")
+}
+
+/// Finishes an `<input>` opening tag with `value`, optional `placeholder`, and validation attributes.
+pub fn bui_push_input_value_and_attrs(
+    mut out: std.bytes.Bytes,
+    sid: str,
+    value: str,
+    placeholder: str,
+    hint: str,
+    error: str,
+    required: bool,
+) {
+    out.push_str("\" value=\"")
+    out.push_str(escape_attr(value))
+    out.push_str("\"")
+    bui_push_opt_attr(mut out, "placeholder", placeholder)
+    bui_push_validation_attrs(mut out, sid, hint, error, required)
+    out.push_str("/>")
+}
+
+/// Renders an accessible single-line form field with label, optional hint, and alert-role error wiring.
+pub fn render_text_input(props: FieldProps) -> str {
+    let sid = sanitize_id(props.id)
+    let fname = bui_field_name_attr(props.name, sid)
+    let out = std.bytes.Bytes.with_capacity(256u64 + props.label.len() + props.value.len() + props.error.len())
+    bui_push_field_open(mut out, sid, props.label)
+    out.push_str("<input id=\"")
+    out.push_str(sid)
+    out.push_str("\" name=\"")
+    out.push_str(fname)
+    out.push_str("\" type=\"")
+    out.push_str(ff_safe_input_type(props.input_type))
+    out.push_str("\" class=\"bui-input")
+    bui_push_input_value_and_attrs(mut out, sid, props.value, props.placeholder, props.hint, props.error, props.required)
+    bui_push_field_feedback(mut out, sid, props.hint, props.error)
+    bui_bytes_to_str(move out)
+}
+
+/// Renders an accessible multi-line textarea form field with label, optional hint, and alert-role error wiring.
+pub fn render_textarea(props: FieldProps) -> str {
+    let sid = sanitize_id(props.id)
+    let fname = bui_field_name_attr(props.name, sid)
+    let rows = if props.rows == 0u64 { 4u64 } else { props.rows }
+    let out = std.bytes.Bytes.with_capacity(256u64 + props.label.len() + props.value.len() + props.error.len())
+    bui_push_field_open(mut out, sid, props.label)
+    out.push_str("<textarea id=\"")
+    out.push_str(sid)
+    out.push_str("\" name=\"")
+    out.push_str(fname)
+    out.push_str("\" class=\"bui-input bui-textarea\" rows=\"")
+    out.push_u64(rows)
+    out.push_str("\"")
+    bui_push_opt_attr(mut out, "placeholder", props.placeholder)
+    bui_push_validation_attrs(mut out, sid, props.hint, props.error, props.required)
+    out.push_str(">")
+    out.push_str(escape_html(props.value))
+    out.push_str("</textarea>")
+    bui_push_field_feedback(mut out, sid, props.hint, props.error)
+    bui_bytes_to_str(move out)
+}

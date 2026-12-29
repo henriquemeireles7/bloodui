@@ -1,0 +1,584 @@
+namespace {{NAMESPACE}}
+
+priv fn vp_push_text_tag(mut out: std.bytes.Bytes, tag: str, cls: str, text: str) {
+    if text.is_empty() {
+        return
+    }
+    out.push_str("<")
+    out.push_str(tag)
+    out.push_str(" class=\"")
+    out.push_str(cls)
+    out.push_str("\">")
+    push_escaped_html(mut out, text)
+    out.push_str("</")
+    out.push_str(tag)
+    out.push_str(">")
+}
+
+priv fn vp_split_lines(s: str) -> Vec<str> {
+    let raw: [u8] = s
+    let n = raw.len()
+    let out: Vec<str> = []
+    let start: u64 = 0u64
+    let i: u64 = 0u64
+    while i < n {
+        if raw[i] == 10u8 {
+            let end = if i > start && raw[i - 1u64] == 13u8 { i - 1u64 } else { i }
+            out.push(s[start..end].clone())
+            start = i + 1u64
+        }
+        i = i + 1u64
+    }
+    if start < n {
+        let end = if raw[n - 1u64] == 13u8 { n - 1u64 } else { n }
+        out.push(s[start..end].clone())
+    }
+    out
+}
+
+/// Canonical video aspect-ratio presets for headless video-plate compositing.
+@derive(Copy, Eq, Show)
+pub enum VideoAspect {
+    Landscape16x9
+    Vertical9x16
+    Square1x1
+}
+
+/// Fixed-dimension canvas, safe-area margin, alpha-channel, and theme configuration for video plates.
+@derive(Copy, Eq, Show)
+pub struct PlateCanvas {
+    pub width: u64 = 1920u64
+    pub height: u64 = 1080u64
+    pub safe_margin_px: u64 = 72u64
+    pub transparent_bg: bool = true
+    pub preset: ThemePresetId = .Obsidian
+    pub mode: ThemeMode = .Dark
+}
+
+/// Returns a standard `PlateCanvas` sized for `aspect` with safe broadcast margins and optional alpha transparency.
+pub fn plate_canvas_for(aspect: VideoAspect, transparent_bg: bool) -> PlateCanvas {
+    match aspect {
+        .Landscape16x9 => PlateCanvas {
+            width: 1920u64,
+            height: 1080u64,
+            safe_margin_px: 72u64,
+            transparent_bg: transparent_bg,
+            preset: .Obsidian,
+            mode: .Dark,
+        }
+        .Vertical9x16 => PlateCanvas {
+            width: 1080u64,
+            height: 1920u64,
+            safe_margin_px: 84u64,
+            transparent_bg: transparent_bg,
+            preset: .Obsidian,
+            mode: .Dark,
+        }
+        .Square1x1 => PlateCanvas {
+            width: 1080u64,
+            height: 1080u64,
+            safe_margin_px: 72u64,
+            transparent_bg: transparent_bg,
+            preset: .Obsidian,
+            mode: .Dark,
+        }
+    }
+}
+
+/// Deterministic per-frame timing and reveal progress state for frame-pure plate rendering.
+@derive(Copy, Show)
+pub struct PlateFrame {
+    pub frame: u64 = 0u64
+    pub fps: u64 = 30u64
+    pub progress_pct: f64 = 100.0
+}
+
+/// Clamps a reveal progress percentage into `[0.0, 100.0]`, returning `0.0` for NaN, non-finite, or negative inputs.
+pub fn clamp_progress_pct(raw: f64) -> f64 {
+    if !std.f64.is_finite(raw) || raw <= 0.0 {
+        return 0.0
+    }
+    if raw > 100.0 {
+        return 100.0
+    }
+    raw
+}
+
+/// Computes the deterministic millisecond timestamp for `pf`, returning `0` safely when `pf.fps == 0` and saturating at `u64` max instead of overflowing.
+pub fn plate_timecode_ms(pf: PlateFrame) -> u64 {
+    if pf.fps == 0u64 {
+        return 0u64
+    }
+    if pf.frame <= 18446744073709551u64 {
+        (pf.frame * 1000u64) / pf.fps
+    } else {
+        let secs = pf.frame / pf.fps
+        if secs > 18446744073709551u64 { 18446744073709551615u64 } else { secs * 1000u64 }
+    }
+}
+
+/// Configuration properties for `render_title_card_plate`.
+@derive(Eq, Show)
+pub struct TitleCardPlateProps {
+    pub eyebrow: str = ""
+    pub title: str
+    pub subtitle: str = ""
+    pub metric_label: str = ""
+    pub metric_value: Option<str> = .None
+}
+
+/// Configuration properties for `render_lower_third_plate`.
+@derive(Eq, Show)
+pub struct LowerThirdPlateProps {
+    pub name: str
+    pub role: str = ""
+    pub accent_tag: str = ""
+}
+
+/// Configuration properties for `render_stat_callout_plate`.
+@derive(Eq, Show)
+pub struct StatCalloutPlateProps {
+    pub label: str
+    pub value: Option<str> = .None
+    pub delta: str = ""
+    pub caption: str = ""
+    pub unknown_label: str = "—"
+}
+
+/// Configuration properties for `render_code_card_plate`.
+@derive(Eq, Show)
+pub struct CodeCardPlateProps {
+    pub title: str = ""
+    pub lang: str = "blood"
+    pub code: str
+    pub highlight_line: u64 = 0u64
+}
+
+priv struct ClampedPlateCanvas {
+    w: u64
+    h: u64
+    margin: u64
+}
+
+priv fn vp_clamp_dim(raw: u64, fallback: u64, max_dim: u64) -> u64 {
+    if raw == 0u64 {
+        return fallback
+    }
+    if raw < 64u64 {
+        return 64u64
+    }
+    if raw > max_dim {
+        return max_dim
+    }
+    raw
+}
+
+priv fn vp_clamp_canvas(canvas: PlateCanvas) -> ClampedPlateCanvas {
+    let w = vp_clamp_dim(canvas.width, 1920u64, 7680u64)
+    let h = vp_clamp_dim(canvas.height, 1080u64, 4320u64)
+    let min_dim = if w < h { w } else { h }
+    let max_margin = min_dim / 4u64
+    let margin = if canvas.safe_margin_px > max_margin { max_margin } else { canvas.safe_margin_px }
+    ClampedPlateCanvas { w: w, h: h, margin: margin }
+}
+
+priv fn vp_progress_tenths(raw: f64) -> u64 {
+    let p = clamp_progress_pct(raw)
+    let t = (p * 10.0 + 0.5).to_u64()
+    if t > 1000u64 { 1000u64 } else { t }
+}
+
+priv fn vp_push_pct_tenths(mut out: std.bytes.Bytes, tenths: u64) {
+    out.push_u64(tenths / 10u64)
+    let frac = tenths % 10u64
+    if frac > 0u64 {
+        out.push_byte(46u8)
+        out.push_u64(frac)
+    }
+}
+
+priv fn vp_push_opacity(mut out: std.bytes.Bytes, pct: f64) {
+    let p = clamp_progress_pct(pct)
+    let hun = (p + 0.5).to_u64()
+    if hun == 0u64 {
+        out.push_byte(48u8)
+    } else if hun >= 100u64 {
+        out.push_byte(49u8)
+    } else {
+        out.push_str("0.")
+        if hun < 10u64 {
+            out.push_byte(48u8)
+        }
+        out.push_u64(hun)
+    }
+}
+
+priv fn vp_slide_px(pct: f64, max_px: u64) -> u64 {
+    let p = clamp_progress_pct(pct)
+    let rem = 100.0 - p
+    let px = ((rem * max_px.to_f64()) / 100.0 + 0.5).to_u64()
+    if px > max_px { max_px } else { px }
+}
+
+priv fn vp_push_frame_attrs(mut out: std.bytes.Bytes, pf: PlateFrame) {
+    let tenths = vp_progress_tenths(pf.progress_pct)
+    out.push_str(" data-frame=\"")
+    out.push_u64(pf.frame)
+    out.push_str("\" data-fps=\"")
+    out.push_u64(pf.fps)
+    out.push_str("\" data-timecode-ms=\"")
+    out.push_u64(plate_timecode_ms(pf))
+    out.push_str("\" data-progress=\"")
+    vp_push_pct_tenths(mut out, tenths)
+    out.push_str("\"")
+}
+
+priv fn vp_push_motion_style(mut out: std.bytes.Bytes, pf: PlateFrame, axis_y: bool, max_px: u64) {
+    let offset = vp_slide_px(pf.progress_pct, max_px)
+    out.push_str(" style=\"opacity:")
+    vp_push_opacity(mut out, pf.progress_pct)
+    out.push_str(";transform:")
+    if axis_y {
+        out.push_str("translateY(")
+        out.push_u64(offset)
+    } else {
+        out.push_str("translateX(")
+        if offset > 0u64 {
+            out.push_byte(45u8)
+        }
+        out.push_u64(offset)
+    }
+    out.push_str("px);\"")
+}
+
+priv fn vp_push_unknown_or_escaped(mut out: std.bytes.Bytes, val: Option<str>, unknown_label: str) {
+    let fallback = if unknown_label.is_empty() { UNKNOWN_DASH } else { unknown_label }
+    match val {
+        .None => push_escaped_html(mut out, fallback)
+        .Some(v) => {
+            if v.is_empty() {
+                push_escaped_html(mut out, fallback)
+            } else {
+                push_escaped_html(mut out, v)
+            }
+        }
+    }
+}
+
+priv const VP_STATIC_CSS: str = "*,*::before,*::after{box-sizing:border-box;animation:none!important;transition:none!important;}\n.bui-plate-title-wrap{margin:auto;width:100%;max-width:1200px;background:var(--bui-surface);border:2px solid var(--bui-border);border-radius:var(--bui-radius-lg);padding:56px 64px;box-shadow:var(--bui-shadow-md);}\n.bui-plate-eyebrow{display:inline-block;margin:0 0 20px;padding:6px 14px;border-radius:999px;background:var(--bui-accent);color:var(--bui-accent-ink);font-size:18px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;}\n.bui-plate-title{margin:0;font-family:var(--bui-font-display),-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:64px;line-height:1.08;font-weight:800;letter-spacing:-0.025em;color:var(--bui-text);}\n.bui-plate-subtitle{margin:20px 0 0;font-size:28px;line-height:1.4;color:var(--bui-text-muted);}\n.bui-plate-metric{margin-top:32px;padding-top:24px;border-top:1px solid var(--bui-border);display:flex;align-items:baseline;gap:16px;}\n.bui-plate-metric-label{font-size:18px;font-weight:600;color:var(--bui-text-muted);text-transform:uppercase;letter-spacing:0.06em;}\n.bui-plate-metric-value{font-size:40px;font-weight:800;font-variant-numeric:tabular-nums;color:var(--bui-accent-text);}\n.bui-plate-lower-third{margin-top:auto;align-self:flex-start;display:flex;align-items:stretch;max-width:920px;background:var(--bui-surface);border:2px solid var(--bui-border);border-radius:var(--bui-radius-md);overflow:hidden;box-shadow:var(--bui-shadow-md);}\n.bui-plate-accent-bar{width:10px;flex:none;background:var(--bui-accent);}\n.bui-plate-lower-body{padding:22px 32px;display:flex;flex-direction:column;gap:6px;}\n.bui-plate-accent-tag{display:inline-block;align-self:flex-start;padding:4px 10px;border-radius:999px;background:var(--bui-accent);color:var(--bui-accent-ink);font-size:14px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;}\n.bui-plate-name{margin:0;font-family:var(--bui-font-display),-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:36px;line-height:1.15;font-weight:800;color:var(--bui-text);}\n.bui-plate-role{margin:0;font-size:22px;line-height:1.3;color:var(--bui-text-muted);}\n.bui-plate-stat{margin:auto;width:100%;max-width:840px;background:var(--bui-surface);border:2px solid var(--bui-border);border-radius:var(--bui-radius-lg);padding:48px 56px;box-shadow:var(--bui-shadow-md);}\n.bui-plate-stat-label{font-size:20px;font-weight:700;text-transform:uppercase;letter-spacing:0.07em;color:var(--bui-text-muted);}\n.bui-plate-stat-row{margin-top:16px;display:flex;align-items:baseline;gap:20px;flex-wrap:wrap;}\n.bui-plate-stat-value{font-family:var(--bui-font-display),-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:84px;line-height:1.0;font-weight:800;font-variant-numeric:tabular-nums;color:var(--bui-text);}\n.bui-plate-stat-delta{padding:6px 14px;border-radius:999px;background:var(--bui-surface-elevated);border:1px solid var(--bui-border);font-family:var(--bui-font-mono),ui-monospace,SFMono-Regular,Menlo,monospace;font-size:22px;font-weight:700;color:var(--bui-accent-text);}\n.bui-plate-stat-caption{margin:18px 0 0;font-size:24px;line-height:1.4;color:var(--bui-text-muted);}\n.bui-plate-progress-track{margin-top:28px;width:100%;height:12px;border-radius:999px;background:var(--bui-border);overflow:hidden;}\n.bui-plate-progress-fill{height:100%;border-radius:999px;background:var(--bui-accent);}\n.bui-plate-code{margin:auto;width:100%;max-width:1280px;background:var(--bui-surface);border:2px solid var(--bui-border);border-radius:var(--bui-radius-lg);overflow:hidden;box-shadow:var(--bui-shadow-md);}\n.bui-plate-code-header{display:flex;align-items:center;justify-content:space-between;padding:18px 28px;background:var(--bui-surface-elevated);border-bottom:1px solid var(--bui-border);}\n.bui-plate-code-meta{display:flex;align-items:center;gap:14px;}\n.bui-plate-code-dots{display:inline-flex;gap:8px;}\n.bui-plate-code-dot{width:12px;height:12px;border-radius:999px;background:var(--bui-border);}\n.bui-plate-code-title{font-size:20px;font-weight:700;color:var(--bui-text);}\n.bui-plate-code-lang{padding:4px 12px;border-radius:999px;background:var(--bui-accent);color:var(--bui-accent-ink);font-family:var(--bui-font-mono),ui-monospace,SFMono-Regular,Menlo,monospace;font-size:15px;font-weight:700;}\n.bui-plate-code-body{padding:24px 0;font-family:var(--bui-font-mono),ui-monospace,SFMono-Regular,Menlo,monospace;font-size:22px;line-height:1.55;}\n.bui-plate-code-line{display:flex;align-items:baseline;padding:2px 28px;border-left:4px solid transparent;}\n.bui-plate-code-line--hl{background:var(--bui-surface-elevated);border-left-color:var(--bui-accent);}\n.bui-plate-code-num{width:48px;flex:none;text-align:right;margin-right:24px;color:var(--bui-text-muted);font-variant-numeric:tabular-nums;user-select:none;}\n.bui-plate-code-src{white-space:pre;color:var(--bui-text);}\n"
+
+priv fn vp_push_viewport_css(mut out: std.bytes.Bytes, c: ClampedPlateCanvas, transparent_bg: bool) {
+    out.push_str("html,body{margin:0;padding:0;width:")
+    out.push_u64(c.w)
+    out.push_str("px;height:")
+    out.push_u64(c.h)
+    out.push_str("px;overflow:hidden;background:")
+    out.push_str(if transparent_bg { "transparent" } else { "var(--bui-bg)" })
+    out.push_str(";color:var(--bui-text);font-family:var(--bui-font-body),-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;-webkit-font-smoothing:antialiased;text-rendering:geometricPrecision;}\n.bui-plate-stage{position:relative;width:")
+    out.push_u64(c.w)
+    out.push_str("px;height:")
+    out.push_u64(c.h)
+    out.push_str("px;padding:")
+    out.push_u64(c.margin)
+    out.push_str("px;overflow:hidden;display:flex;flex-direction:column;}\n")
+}
+
+priv fn vp_push_doc_open(mut out: std.bytes.Bytes, canvas: PlateCanvas, c: ClampedPlateCanvas, theme_vars: str) {
+    out.push_str("<!DOCTYPE html>\n<html lang=\"en\" data-theme=\"")
+    out.push_str(match canvas.mode { .Light => "light", .Dark => "dark" })
+    out.push_str("\">\n<head>\n<meta charset=\"utf-8\"/>\n<meta name=\"viewport\" content=\"width=")
+    out.push_u64(c.w)
+    out.push_str(", initial-scale=1\"/>\n<style>\n")
+    out.push_str(theme_vars)
+    out.push_str(VP_STATIC_CSS)
+    vp_push_viewport_css(mut out, c, canvas.transparent_bg)
+    out.push_str("</style>\n</head>\n<body>\n<div class=\"bui-plate-stage\" data-bui-plate=\"true\" data-width=\"")
+    out.push_u64(c.w)
+    out.push_str("\" data-height=\"")
+    out.push_u64(c.h)
+    out.push_str("\" data-safe-margin=\"")
+    out.push_u64(c.margin)
+    out.push_str("\" data-transparent=\"")
+    out.push_str(if canvas.transparent_bg { "true" } else { "false" })
+    out.push_str("\">")
+}
+
+priv fn vp_doc_buf(canvas: PlateCanvas, extra_cap: u64) -> std.bytes.Bytes {
+    let c = vp_clamp_canvas(canvas)
+    let theme_vars = emit_theme_vars_css(preset_tokens(canvas.preset))
+    let cap = 1024u64 + theme_vars.len() + VP_STATIC_CSS.len() + extra_cap
+    let out = std.bytes.Bytes.with_capacity(cap)
+    vp_push_doc_open(mut out, canvas, c, theme_vars)
+    out
+}
+
+priv fn vp_finish_doc(move out: std.bytes.Bytes) -> str {
+    out.push_str("</div>\n</body>\n</html>\n")
+    bui_bytes_to_str(move out)
+}
+
+/// Renders a standalone, zero-animation, fixed-viewport HTML5 video-plate document wrapping `inner_html`.
+pub fn render_video_plate_document(canvas: PlateCanvas, inner_html: str) -> str {
+    let out = vp_doc_buf(canvas, inner_html.len())
+    out.push_str(inner_html)
+    vp_finish_doc(move out)
+}
+
+/// Renders a deterministic full-frame HTML title-card video plate with optional eyebrow, subtitle, and unknown-never-zero metric.
+pub fn render_title_card_plate(canvas: PlateCanvas, pf: PlateFrame, props: TitleCardPlateProps) -> str {
+    let out = vp_doc_buf(canvas, 512u64 + props.title.len() + props.subtitle.len())
+    out.push_str("<section class=\"bui-plate-title-wrap\" data-plate-kind=\"title-card\"")
+    vp_push_frame_attrs(mut out, pf)
+    vp_push_motion_style(mut out, pf, true, 24u64)
+    out.push_str(">")
+    vp_push_text_tag(mut out, "div", "bui-plate-eyebrow", props.eyebrow)
+    out.push_str("<h1 class=\"bui-plate-title\">")
+    push_escaped_html(mut out, props.title)
+    out.push_str("</h1>")
+    vp_push_text_tag(mut out, "p", "bui-plate-subtitle", props.subtitle)
+    if !props.metric_label.is_empty() {
+        out.push_str("<div class=\"bui-plate-metric\"><span class=\"bui-plate-metric-label\">")
+        push_escaped_html(mut out, props.metric_label)
+        out.push_str("</span><span class=\"bui-plate-metric-value\">")
+        vp_push_unknown_or_escaped(mut out, props.metric_value, UNKNOWN_DASH)
+        out.push_str("</span></div>")
+    }
+    out.push_str("</section>")
+    vp_finish_doc(move out)
+}
+
+/// Renders a bottom-left safe-margin lower-third overlay HTML video plate suited for transparent alpha compositing.
+pub fn render_lower_third_plate(canvas: PlateCanvas, pf: PlateFrame, props: LowerThirdPlateProps) -> str {
+    let out = vp_doc_buf(canvas, 384u64 + props.name.len() + props.role.len())
+    out.push_str("<aside class=\"bui-plate-lower-third\" data-plate-kind=\"lower-third\"")
+    vp_push_frame_attrs(mut out, pf)
+    vp_push_motion_style(mut out, pf, false, 24u64)
+    out.push_str("><div class=\"bui-plate-accent-bar\" aria-hidden=\"true\"></div><div class=\"bui-plate-lower-body\">")
+    vp_push_text_tag(mut out, "span", "bui-plate-accent-tag", props.accent_tag)
+    out.push_str("<h2 class=\"bui-plate-name\">")
+    push_escaped_html(mut out, props.name)
+    out.push_str("</h2>")
+    vp_push_text_tag(mut out, "p", "bui-plate-role", props.role)
+    out.push_str("</div></aside>")
+    vp_finish_doc(move out)
+}
+
+/// Renders a high-contrast KPI stat callout HTML video plate with unknown-never-zero display and a deterministic progress bar.
+pub fn render_stat_callout_plate(canvas: PlateCanvas, pf: PlateFrame, props: StatCalloutPlateProps) -> str {
+    let tenths = vp_progress_tenths(pf.progress_pct)
+    let out = vp_doc_buf(canvas, 512u64 + props.label.len() + props.caption.len())
+    out.push_str("<section class=\"bui-plate-stat\" data-plate-kind=\"stat-callout\"")
+    vp_push_frame_attrs(mut out, pf)
+    vp_push_motion_style(mut out, pf, true, 24u64)
+    out.push_str("><div class=\"bui-plate-stat-label\">")
+    push_escaped_html(mut out, props.label)
+    out.push_str("</div><div class=\"bui-plate-stat-row\"><span class=\"bui-plate-stat-value\">")
+    vp_push_unknown_or_escaped(mut out, props.value, props.unknown_label)
+    out.push_str("</span>")
+    vp_push_text_tag(mut out, "span", "bui-plate-stat-delta", props.delta)
+    out.push_str("</div>")
+    vp_push_text_tag(mut out, "p", "bui-plate-stat-caption", props.caption)
+    out.push_str("<div class=\"bui-plate-progress-track\" role=\"progressbar\" aria-valuemin=\"0\" aria-valuemax=\"100\" aria-valuenow=\"")
+    out.push_u64(tenths / 10u64)
+    out.push_str("\"><div class=\"bui-plate-progress-fill\" style=\"width:")
+    vp_push_pct_tenths(mut out, tenths)
+    out.push_str("%;\"></div></div></section>")
+    vp_finish_doc(move out)
+}
+
+priv fn vp_push_code_line(mut out: std.bytes.Bytes, line_no: u64, line: str, highlighted: bool) {
+    out.push_str("<div class=\"bui-plate-code-line")
+    if highlighted {
+        out.push_str(" bui-plate-code-line--hl\" data-highlighted=\"true")
+    }
+    out.push_str("\" data-line=\"")
+    out.push_u64(line_no)
+    out.push_str("\"><span class=\"bui-plate-code-num\">")
+    out.push_u64(line_no)
+    out.push_str("</span><span class=\"bui-plate-code-src\">")
+    push_escaped_html(mut out, line)
+    out.push_str("</span></div>")
+}
+
+/// Renders an editor-styled HTML video plate with escaped numbered code lines and an optional 1-indexed highlight line.
+pub fn render_code_card_plate(canvas: PlateCanvas, pf: PlateFrame, props: CodeCardPlateProps) -> str {
+    let lang = if props.lang.is_empty() { "text" } else { props.lang }
+    let lines = vp_split_lines(props.code)
+    let out = vp_doc_buf(canvas, 512u64 + props.code.len() + lines.len() * 96u64)
+    out.push_str("<section class=\"bui-plate-code\" data-plate-kind=\"code-card\"")
+    vp_push_frame_attrs(mut out, pf)
+    vp_push_motion_style(mut out, pf, true, 20u64)
+    out.push_str("><div class=\"bui-plate-code-header\"><div class=\"bui-plate-code-meta\"><span class=\"bui-plate-code-dots\" aria-hidden=\"true\"><span class=\"bui-plate-code-dot\"></span><span class=\"bui-plate-code-dot\"></span><span class=\"bui-plate-code-dot\"></span></span>")
+    vp_push_text_tag(mut out, "span", "bui-plate-code-title", props.title)
+    out.push_str("</div><span class=\"bui-plate-code-lang\">")
+    push_escaped_html(mut out, lang)
+    out.push_str("</span></div><div class=\"bui-plate-code-body\">")
+    let i: u64 = 0u64
+    while i < lines.len() {
+        let line_no = i + 1u64
+        let is_hl = props.highlight_line > 0u64 && line_no == props.highlight_line
+        vp_push_code_line(mut out, line_no, lines[i], is_hl)
+        i = i + 1u64
+    }
+    out.push_str("</div></section>")
+    vp_finish_doc(move out)
+}
+
+priv struct SvgPlateGeom {
+    card_x: u64
+    card_y: u64
+    card_w: u64
+    card_h: u64
+    text_x: u64
+    bar_max_w: u64
+    bar_w: u64
+    bar_y: u64
+}
+
+priv fn vp_svg_geom(c: ClampedPlateCanvas, progress_pct: f64) -> SvgPlateGeom {
+    let inner_w = c.w - c.margin * 2u64
+    let inner_h = c.h - c.margin * 2u64
+    let card_w = if inner_w > 960u64 { 960u64 } else { inner_w }
+    let card_h = if inner_h > 208u64 { 208u64 } else { inner_h }
+    let card_x = c.margin
+    let card_y = c.h - c.margin - card_h
+    let text_x = card_x + 40u64
+    let bar_max_w = if card_w > 72u64 { card_w - 72u64 } else { 1u64 }
+    let p = clamp_progress_pct(progress_pct)
+    let raw_bar = ((bar_max_w.to_f64() * p) / 100.0 + 0.5).to_u64()
+    let bar_w = if raw_bar > bar_max_w { bar_max_w } else { raw_bar }
+    let bar_y = card_y + (card_h * 88u64) / 100u64
+    SvgPlateGeom {
+        card_x: card_x,
+        card_y: card_y,
+        card_w: card_w,
+        card_h: card_h,
+        text_x: text_x,
+        bar_max_w: bar_max_w,
+        bar_w: bar_w,
+        bar_y: bar_y,
+    }
+}
+
+priv fn vp_is_illegal_xml_byte(b: u8) -> bool {
+    (b < 32u8 && b != 9u8 && b != 10u8 && b != 13u8) || b == 127u8
+}
+
+priv fn vp_push_xml_safe_text(mut out: std.bytes.Bytes, text: str) {
+    let raw: [u8] = text
+    let n = raw.len()
+    let seg_start: u64 = 0u64
+    let i: u64 = 0u64
+    while i < n {
+        if vp_is_illegal_xml_byte(raw[i]) {
+            if i > seg_start {
+                push_escaped_html(mut out, text[seg_start..i])
+            }
+            seg_start = i + 1u64
+        }
+        i = i + 1u64
+    }
+    if seg_start < n {
+        push_escaped_html(mut out, text[seg_start..n])
+    }
+}
+
+priv fn vp_push_svg_text(mut out: std.bytes.Bytes, x: u64, y: u64, fill: str, size: u64, weight: str, text: str) {
+    if text.is_empty() {
+        return
+    }
+    out.push_str("<text x=\"")
+    out.push_u64(x)
+    out.push_str("\" y=\"")
+    out.push_u64(y)
+    out.push_str("\" fill=\"")
+    out.push_str(fill)
+    out.push_str("\" font-family=\"-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif\" font-size=\"")
+    out.push_u64(size)
+    out.push_str("\" font-weight=\"")
+    out.push_str(weight)
+    out.push_str("\">")
+    vp_push_xml_safe_text(mut out, text)
+    out.push_str("</text>")
+}
+
+priv fn vp_push_svg_card_rects(mut out: std.bytes.Bytes, g: SvgPlateGeom, pal: ThemePalette) {
+    let stripe_h = if g.card_h > 36u64 { g.card_h - 36u64 } else { g.card_h }
+    out.push_str("<rect x=\"")
+    out.push_u64(g.card_x)
+    out.push_str("\" y=\"")
+    out.push_u64(g.card_y)
+    out.push_str("\" width=\"")
+    out.push_u64(g.card_w)
+    out.push_str("\" height=\"")
+    out.push_u64(g.card_h)
+    out.push_str("\" rx=\"14\" fill=\"")
+    out.push_str(pal.surface)
+    out.push_str("\" stroke=\"")
+    out.push_str(pal.border)
+    out.push_str("\" stroke-width=\"2\"/>")
+    out.push_str("<rect x=\"")
+    out.push_u64(g.card_x + 14u64)
+    out.push_str("\" y=\"")
+    out.push_u64(g.card_y + 18u64)
+    out.push_str("\" width=\"8\" height=\"")
+    out.push_u64(stripe_h)
+    out.push_str("\" rx=\"4\" fill=\"")
+    out.push_str(pal.accent)
+    out.push_str("\"/>")
+    out.push_str("<rect x=\"")
+    out.push_u64(g.text_x)
+    out.push_str("\" y=\"")
+    out.push_u64(g.bar_y)
+    out.push_str("\" width=\"")
+    out.push_u64(g.bar_max_w)
+    out.push_str("\" height=\"6\" rx=\"3\" fill=\"")
+    out.push_str(pal.border)
+    out.push_str("\"/>")
+    out.push_str("<rect x=\"")
+    out.push_u64(g.text_x)
+    out.push_str("\" y=\"")
+    out.push_u64(g.bar_y)
+    out.push_str("\" width=\"")
+    out.push_u64(g.bar_w)
+    out.push_str("\" height=\"6\" rx=\"3\" fill=\"")
+    out.push_str(pal.accent)
+    out.push_str("\" data-accent-bar=\"true\"/>")
+}
+
+/// Renders a pure standalone SVG overlay plate using WCAG-checked `bloodui.themes` palette colors without requiring a browser.
+pub fn render_svg_plate_overlay(canvas: PlateCanvas, pf: PlateFrame, badge: str, title: str, subtitle: str) -> str {
+    let c = vp_clamp_canvas(canvas)
+    let pal = palette_for(preset_tokens(canvas.preset), canvas.mode)
+    let g = vp_svg_geom(c, pf.progress_pct)
+    let out = std.bytes.Bytes.with_capacity(1280u64 + badge.len() + title.len() + subtitle.len())
+    out.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"")
+    out.push_u64(c.w)
+    out.push_str("\" height=\"")
+    out.push_u64(c.h)
+    out.push_str("\" viewBox=\"0 0 ")
+    out.push_u64(c.w)
+    out.push_str(" ")
+    out.push_u64(c.h)
+    out.push_str("\" data-bui-svg-plate=\"true\"")
+    vp_push_frame_attrs(mut out, pf)
+    out.push_str(">")
+    if !canvas.transparent_bg {
+        out.push_str("<rect x=\"0\" y=\"0\" width=\"")
+        out.push_u64(c.w)
+        out.push_str("\" height=\"")
+        out.push_u64(c.h)
+        out.push_str("\" fill=\"")
+        out.push_str(pal.bg)
+        out.push_str("\" data-plate-bg=\"solid\"/>")
+    }
+    out.push_str("<g opacity=\"")
+    vp_push_opacity(mut out, pf.progress_pct)
+    out.push_str("\">")
+    vp_push_svg_card_rects(mut out, g, pal)
+    vp_push_svg_text(mut out, g.text_x, g.card_y + (g.card_h * 26u64) / 100u64, pal.accent_text, 18u64, "700", badge)
+    vp_push_svg_text(mut out, g.text_x, g.card_y + (g.card_h * 56u64) / 100u64, pal.text, 38u64, "700", title)
+    vp_push_svg_text(mut out, g.text_x, g.card_y + (g.card_h * 78u64) / 100u64, pal.text_muted, 22u64, "400", subtitle)
+    out.push_str("</g></svg>")
+    bui_bytes_to_str(move out)
+}

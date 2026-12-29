@@ -1,0 +1,50 @@
+namespace {{NAMESPACE}}
+
+/// Single question-and-answer item inside `FaqProps`.
+@derive(Eq, Show)
+pub struct FaqItem {
+    pub question: str
+    pub answer: str
+    pub open: bool = false
+}
+
+/// Configuration properties for `render_faq`.
+@derive(Eq, Show)
+pub struct FaqProps {
+    pub id: str = "faq"
+    pub heading: str = "Frequently asked questions"
+    pub items: Vec<FaqItem> = []
+}
+
+priv fn faq_push_item(mut out: std.bytes.Bytes, item: FaqItem) {
+    out.push_str("<details class=\"bui-faq-item\"")
+    if item.open {
+        out.push_str(" open")
+    }
+    out.push_str("><summary class=\"bui-faq-q\">")
+    out.push_str(escape_html(item.question))
+    out.push_str("</summary><div class=\"bui-faq-a\"><p>")
+    out.push_str(escape_html(item.answer))
+    out.push_str("</p></div></details>")
+}
+
+/// Renders a zero-JS accessible FAQ section using native `<details>` / `<summary>` disclosures.
+pub fn render_faq(props: FaqProps) -> str {
+    let sid = sanitize_id(props.id)
+    let out = std.bytes.Bytes.with_capacity(256u64 + props.items.len() * 160u64)
+    out.push_str("<section class=\"bui-faq\" id=\"")
+    out.push_str(sid)
+    out.push_str("\">")
+    if !props.heading.is_empty() {
+        out.push_str("<h2>")
+        out.push_str(escape_html(props.heading))
+        out.push_str("</h2>")
+    }
+    let i: u64 = 0u64
+    while i < props.items.len() {
+        faq_push_item(mut out, props.items[i])
+        i = i + 1u64
+    }
+    out.push_str("</section>")
+    bui_bytes_to_str(move out)
+}

@@ -1,0 +1,292 @@
+namespace bloodui.cli
+
+priv fn load_project_config(out_dir: str, explicit_out: bool) -> Option<ProjectConfig> needs { std.sys.Fs } {
+    let probes: Vec<str> = if explicit_out {
+        [std.path.join(out_dir, "bloodui.json"), "bloodui.json"]
+    } else {
+        ["bloodui.json", std.path.join(out_dir, "bloodui.json")]
+    }
+    let i: u64 = 0u64
+    while i < probes.len() {
+        match read_text_opt(probes[i]) {
+            .Some(raw) => {
+                let parsed: Option<ProjectConfig> = try {
+                    .Some(std.json.decode<ProjectConfig>(raw)?)
+                } catch {
+                    std.json.Bad { .. } => .None
+                }
+                match parsed {
+                    .Some(cfg) => { return .Some(cfg) }
+                    .None => {}
+                }
+            }
+            .None => {}
+        }
+        i = i + 1u64
+    }
+    .None
+}
+
+priv fn format_list_text(items: [RegistryItem]) -> str {
+    let out = std.bytes.Bytes.with_capacity(512u64 + items.len() * 96u64)
+    out.push_str("NAME                  KIND       TITLE\n")
+    let i: u64 = 0u64
+    while i < items.len() {
+        let it = items[i]
+        out.push_str(it.name)
+        let pad1 = if it.name.len() < 22u64 { 22u64 - it.name.len() } else { 2u64 }
+        let k: u64 = 0u64
+        while k < pad1 {
+            out.push_byte(32u8)
+            k = k + 1u64
+        }
+        out.push_str(it.kind)
+        let pad2 = if it.kind.len() < 11u64 { 11u64 - it.kind.len() } else { 2u64 }
+        let m: u64 = 0u64
+        while m < pad2 {
+            out.push_byte(32u8)
+            m = m + 1u64
+        }
+        out.push_str(it.title)
+        out.push_str("\n")
+        i = i + 1u64
+    }
+    cli_bytes_to_str(move out)
+}
+
+/// Hint shown whenever `init` or `add` skips existing files without `--force`.
+pub const SKIPPED_FORCE_HINT: str = "Pass --force to overwrite existing files."
+
+/// Returns true when `kind` is one of the valid registry kinds (`component`, `section`, `lib`, `theme`).
+pub fn is_valid_registry_kind(kind: str) -> bool {
+    kind == "component" || kind == "section" || kind == "lib" || kind == "theme"
+}
+
+/// Implements `bloodui list [--kind component|section|lib|theme] [--json] [--registry DIR]`.
+pub fn cmd_list(args: [str]) -> (u8, str, str) needs { std.sys.Fs, std.sys.Env } {
+    list_with(args, false)
+}
+
+/// `bloodui list` with `builtin_only` forcing the registry compiled into the CLI.
+priv fn list_with(args: [str], builtin_only: bool) -> (u8, str, str) needs { std.sys.Fs, std.sys.Env } {
+    if has_help_flag(args) {
+        return (0u8, subcommand_help_text("list"), "")
+    }
+    let kind_filter = ""
+    let reg_dir = ""
+    let as_json = false
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a = args[i]
+        if a == "--json" {
+            as_json = true
+        } else if a == "--kind" && i + 1u64 < args.len() {
+            i = i + 1u64
+            kind_filter = args[i].clone()
+        } else if a == "--registry" && i + 1u64 < args.len() {
+            i = i + 1u64
+            reg_dir = args[i].clone()
+        } else {
+            return (2u8, "", "bloodui list: unexpected argument '${a}'")
+        }
+        i = i + 1u64
+    }
+    if !kind_filter.is_empty() && !is_valid_registry_kind(kind_filter) {
+        return (2u8, "", "bloodui list: unknown kind '${kind_filter}' (expected component|section|lib|theme)")
+    }
+    match load_registry_with(reg_dir, builtin_only) {
+        .Err(e) => (1u8, "", "bloodui list: ${e}")
+        .Ok((_, doc)) => {
+            let filtered: Vec<RegistryItem> = []
+            let j: u64 = 0u64
+            while j < doc.items.len() {
+                if kind_filter.is_empty() || doc.items[j].kind == kind_filter {
+                    filtered.push(doc.items[j].clone())
+                }
+                j = j + 1u64
+            }
+            if as_json {
+                (0u8, std.json.encode(filtered), "")
+            } else {
+                (0u8, format_list_text(filtered.view_of()), "")
+            }
+        }
+    }
+}
+
+priv struct WriteCmdFlags {
+    pub out_dir: str = "./src/ui"
+    pub explicit_out: bool = false
+    pub ns: str = "ui"
+    pub explicit_ns: bool = false
+    pub preset: str = "paper"
+    pub reg_dir: str = ""
+    pub force: bool = false
+    pub as_json: bool = false
+    pub items: Vec<str> = []
+}
+
+priv fn parse_write_flags(args: [str], allow_preset: bool, allow_items: bool) -> Result<WriteCmdFlags, str> {
+    let f = WriteCmdFlags {}
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a = args[i]
+        if a == "--force" {
+            f.force = true
+        } else if a == "--json" {
+            f.as_json = true
+        } else if a == "--out" && i + 1u64 < args.len() {
+            i = i + 1u64
+            f.out_dir = args[i].clone()
+            f.explicit_out = true
+        } else if a == "--namespace" && i + 1u64 < args.len() {
+            i = i + 1u64
+            f.ns = args[i].clone()
+            f.explicit_ns = true
+        } else if allow_preset && a == "--preset" && i + 1u64 < args.len() {
+            i = i + 1u64
+            f.preset = args[i].clone()
+        } else if a == "--registry" && i + 1u64 < args.len() {
+            i = i + 1u64
+            f.reg_dir = args[i].clone()
+        } else if allow_items && (a.len() == 0u64 || a[0u64..1u64] != "-") {
+            f.items.push(a.clone())
+        } else if allow_items {
+            return .Err("unexpected flag '${a}'")
+        } else {
+            return .Err("unexpected argument '${a}'")
+        }
+        i = i + 1u64
+    }
+    .Ok(f)
+}
+
+priv fn resolve_and_write_items(
+    reg_dir: str,
+    builtin_only: bool,
+    out_dir: str,
+    ns: str,
+    requested: [str],
+    force: bool,
+) -> Result<(Vec<str>, Vec<str>), str> needs { std.sys.Fs, std.sys.Env } {
+    let (src, doc) = match load_registry_with(reg_dir, builtin_only) {
+        .Ok(pair) => pair
+        .Err(e) => { return .Err(e) }
+    }
+    let resolved = match resolve_dependencies(doc.items.view_of(), requested) {
+        .Ok(items) => items
+        .Err(e) => { return .Err(e) }
+    }
+    write_resolved_items(src, out_dir, ns, resolved.view_of(), force)
+}
+
+priv fn finish_write_report(
+    cmd: str,
+    out_dir: str,
+    ns: str,
+    move written: Vec<str>,
+    move skipped: Vec<str>,
+    as_json: bool,
+) -> (u8, str, str) {
+    let skip_n = skipped.len()
+    let wrote_n = written.len()
+    let hint = if skip_n > 0u64 { SKIPPED_FORCE_HINT } else { "" }
+    let report = WriteReport {
+        command: cmd.clone(),
+        out_dir: out_dir.clone(),
+        r#namespace: ns.clone(),
+        written: move written,
+        skipped: move skipped,
+        hint: hint,
+    }
+    let err = if !as_json && wrote_n == 0u64 && skip_n > 0u64 {
+        "bloodui ${cmd}: skipped ${skip_n} existing file(s). ${SKIPPED_FORCE_HINT}"
+    } else {
+        ""
+    }
+    (0u8, std.json.encode(report), err)
+}
+
+/// Implements `bloodui init [--out ./src/ui] [--namespace ui] [--preset paper|obsidian|forest] [--registry DIR] [--force] [--json]`.
+pub fn cmd_init(args: [str]) -> (u8, str, str) needs { std.sys.Fs, std.sys.Env } {
+    init_with(args, false)
+}
+
+/// `bloodui init` with `builtin_only` forcing the registry compiled into the CLI.
+priv fn init_with(args: [str], builtin_only: bool) -> (u8, str, str) needs { std.sys.Fs, std.sys.Env } {
+    if has_help_flag(args) {
+        return (0u8, subcommand_help_text("init"), "")
+    }
+    let flags = match parse_write_flags(args, true, false) {
+        .Ok(f) => f
+        .Err(e) => { return (2u8, "", "bloodui init: ${e}") }
+    }
+    if !is_valid_namespace(flags.ns) {
+        return (2u8, "", "bloodui init: invalid namespace '${flags.ns}'")
+    }
+    match parse_preset_arg(flags.preset) {
+        .None => { return (2u8, "", "bloodui init: unknown preset '${flags.preset}' (expected paper|obsidian|forest)") }
+        .Some(_) => {}
+    }
+    let req: Vec<str> = ["escape", "tokens"]
+    let (written, skipped) = match resolve_and_write_items(flags.reg_dir, builtin_only, flags.out_dir, flags.ns, req.view_of(), flags.force) {
+        .Ok(pair) => pair
+        .Err(e) => { return (1u8, "", "bloodui init: ${e}") }
+    }
+    let cfg_path = std.path.join(flags.out_dir, "bloodui.json")
+    if file_exists(cfg_path) && !flags.force {
+        skipped.push("bloodui.json")
+    } else {
+        let cfg = ProjectConfig {
+            version: CLI_VERSION,
+            out: flags.out_dir.clone(),
+            r#namespace: flags.ns.clone(),
+            preset: flags.preset.clone(),
+        }
+        try {
+            write_text_if_changed(cfg_path, "${std.json.encode(cfg)}\n")?
+            written.push("bloodui.json")
+        } catch {
+            std.sys.IoError { .. } => { return (1u8, "", "bloodui init: failed to write '${cfg_path}'") }
+        }
+    }
+    finish_write_report("init", flags.out_dir, flags.ns, move written, move skipped, flags.as_json)
+}
+
+/// Implements `bloodui add <item>... [--out ./src/ui] [--namespace ui] [--registry DIR] [--force] [--json]`.
+pub fn cmd_add(args: [str]) -> (u8, str, str) needs { std.sys.Fs, std.sys.Env } {
+    add_with(args, false)
+}
+
+/// `bloodui add` with `builtin_only` forcing the registry compiled into the CLI.
+priv fn add_with(args: [str], builtin_only: bool) -> (u8, str, str) needs { std.sys.Fs, std.sys.Env } {
+    if has_help_flag(args) {
+        return (0u8, subcommand_help_text("add"), "")
+    }
+    let flags = match parse_write_flags(args, false, true) {
+        .Ok(f) => f
+        .Err(e) => { return (2u8, "", "bloodui add: ${e}") }
+    }
+    if flags.items.len() == 0u64 {
+        return (2u8, "", "bloodui add: specify at least one item name (run 'bloodui list')")
+    }
+    match load_project_config(flags.out_dir, flags.explicit_out) {
+        .Some(cfg) => {
+            if !flags.explicit_out && !cfg.out.is_empty() {
+                flags.out_dir = cfg.out
+            }
+            if !flags.explicit_ns && !cfg.r#namespace.is_empty() {
+                flags.ns = cfg.r#namespace
+            }
+        }
+        .None => {}
+    }
+    if !is_valid_namespace(flags.ns) {
+        return (2u8, "", "bloodui add: invalid namespace '${flags.ns}'")
+    }
+    let (written, skipped) = match resolve_and_write_items(flags.reg_dir, builtin_only, flags.out_dir, flags.ns, flags.items.view_of(), flags.force) {
+        .Ok(pair) => pair
+        .Err(e) => { return (1u8, "", "bloodui add: ${e}") }
+    }
+    finish_write_report("add", flags.out_dir, flags.ns, move written, move skipped, flags.as_json)
+}

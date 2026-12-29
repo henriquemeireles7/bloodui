@@ -1,0 +1,182 @@
+namespace bloodui.cli
+
+priv const EMBED_FIX: str = "run scripts/embed-registry.sh and commit the regenerated packages/cli/src/registry_embedded*.blood"
+
+/// Finds the bloodui checkout the tests run in (the directory holding `registry.json` and `registry/`).
+priv fn embed_test_repo_root() -> str needs { std.sys.Fs } {
+    for probe in REGISTRY_PROBES {
+        if file_exists(std.path.join(probe, "registry.json")) && file_exists(std.path.join(probe, "registry")) {
+            return probe.clone()
+        }
+    }
+    ""
+}
+
+priv fn embed_test_read(path: str) -> str needs { std.sys.Fs } {
+    read_text_opt(path) ?? ""
+}
+
+/// Every regular file under `<root>/registry/<dir>/`, as sorted repo-relative paths.
+priv fn embed_test_disk_paths(root: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let dirs = try { std.sys.Fs.list(std.path.join(root, "registry"))? } catch { std.sys.IoError { .. } => [] }
+    for d in dirs {
+        let sub = "registry/${d.name}"
+        let files = try { std.sys.Fs.list(std.path.join(root, sub))? } catch { std.sys.IoError { .. } => [] }
+        for f in files {
+            out.push("${sub}/${f.name}")
+        }
+    }
+    out.sort()
+    out
+}
+
+priv fn embed_test_tmp(tag: str) -> str needs { std.sys.Clock } {
+    "/tmp/bloodui-embed-test-${tag}-${std.sys.Clock.now()}"
+}
+
+/// Asserts every file `report` wrote under `disk_out` is byte-equal to the copy under `emb_out`
+/// (`bloodui.json` records its own --out, so that path is normalised first).
+priv fn assert_same_written_bytes(report_json: str, disk_out: str, emb_out: str) needs { std.sys.Fs, std.test.Asserts } {
+    let rep = try { std.json.decode<WriteReport>(report_json)? } catch {
+        std.json.Bad { .. } => WriteReport { command: "", out_dir: "", r#namespace: "", written: [], skipped: [] }
+    }
+    std.test.assert_msg(rep.written.len() > 0u64, "parity run wrote no files: ${report_json}")
+    for name in rep.written {
+        let a = embed_test_read(std.path.join(disk_out, name))
+        let b = embed_test_read(std.path.join(emb_out, name))
+        std.test.assert_msg(!a.is_empty(), "on-disk run did not write ${name}")
+        let a_norm = if name == "bloodui.json" { replace_all_str(a, disk_out, emb_out) } else { a.clone() }
+        std.test.assert_msg(a_norm == b, "built-in registry wrote different bytes for ${name}; ${EMBED_FIX}")
+    }
+}
+
+test "drift guard: embedded registry.json and every registry/ file are byte-equal to disk" {
+    provide { std.sys.Host } {
+        let root = embed_test_repo_root()
+        std.test.assert_msg(!root.is_empty(), "tests must run inside a bloodui checkout (registry.json + registry/ not found)")
+        let manifest = embed_test_read(std.path.join(root, "registry.json"))
+        std.test.assert_msg(!manifest.is_empty(), "registry.json is empty or unreadable")
+        std.test.assert_msg(embedded_registry_manifest() == manifest, "embedded registry.json differs from registry.json; ${EMBED_FIX}")
+
+        let disk_paths = embed_test_disk_paths(root)
+        let emb_paths = embedded_registry_paths()
+        std.test.assert_msg(disk_paths.len() > 0u64, "no files found under registry/")
+        std.test.assert_msg(emb_paths == disk_paths, "embedded file list differs from registry/ (added, removed or renamed file); ${EMBED_FIX}")
+        for p in disk_paths {
+            let emb = embedded_registry_file(p) ?? ""
+            let disk = embed_test_read(std.path.join(root, p))
+            std.test.assert_msg(emb == disk, "embedded ${p} differs from disk; ${EMBED_FIX}")
+        }
+        assert embedded_registry_file("registry/does-not-exist.blood") is .None
+        assert embedded_registry_file("../registry.json") is .None
+
+        let doc = try { std.json.decode<RegistryDoc>(manifest)? } catch { std.json.Bad { .. } => RegistryDoc {} }
+        assert doc.items.len() > 0u64
+        for item in doc.items {
+            for f in item.files {
+                std.test.assert_msg(embedded_registry_file(f) is .Some(_), "registry.json item '${item.name}' lists ${f}, which is not embedded; ${EMBED_FIX}")
+            }
+        }
+    }
+}
+
+test "list via the built-in registry matches the on-disk listing (text and --json)" {
+    provide { std.sys.Host } {
+        let root = embed_test_repo_root()
+        let (dc, dout, derr) = list_with(["--registry", root.clone()], false)
+        let (ec, eout, eerr) = list_with([], true)
+        assert dc == 0u8 && ec == 0u8
+        assert derr.is_empty() && eerr.is_empty()
+        assert eout == dout
+        assert eout.contains("pricing-grid")
+
+        let (_, djson, _) = list_with(["--json", "--kind", "component", "--registry", root.clone()], false)
+        let (_, ejson, _) = list_with(["--json", "--kind", "component"], true)
+        assert ejson == djson
+        assert ejson.contains("\"name\":\"button\"")
+    }
+}
+
+test "init and add via the built-in registry write the same bytes as the on-disk registry" {
+    provide { std.sys.Host } {
+        let root = embed_test_repo_root()
+        let tmp = embed_test_tmp("parity")
+        defer cleanup_dir(tmp)
+        let disk_out = std.path.join(tmp, "disk/src/ui")
+        let emb_out = std.path.join(tmp, "emb/src/ui")
+
+        let (dic, dio, die) = init_with(["--out", disk_out.clone(), "--namespace", "demo_ui", "--registry", root.clone()], false)
+        let (eic, eio, eie) = init_with(["--out", emb_out.clone(), "--namespace", "demo_ui"], true)
+        assert dic == 0u8 && eic == 0u8
+        assert die.is_empty() && eie.is_empty()
+        assert_same_written_bytes(dio, disk_out, emb_out)
+
+        let (dac, dao, dae) = add_with(["button", "dialog", "pricing-grid", "--out", disk_out.clone(), "--registry", root.clone()], false)
+        let (eac, eao, eae) = add_with(["button", "dialog", "pricing-grid", "--out", emb_out.clone()], true)
+        assert dac == 0u8 && eac == 0u8
+        assert dae.is_empty() && eae.is_empty()
+        assert eao.contains("pricing-grid.blood") && eao.contains("dialog.blood")
+        assert_same_written_bytes(dao, disk_out, emb_out)
+        let btn = embed_test_read(std.path.join(emb_out, "button.blood"))
+        assert btn.contains("namespace demo_ui") && !btn.contains("{{NAMESPACE}}")
+    }
+}
+
+test "registry resolution: probes skip foreign or template-less registry.json, bad --registry explains the fix" {
+    provide { std.sys.Host } {
+        let root = embed_test_repo_root()
+        let tmp = embed_test_tmp("probe")
+        defer cleanup_dir(tmp)
+        std.sys.Fs.make_dir_all(tmp)?
+        std.sys.write_text(std.path.join(tmp, "registry.json"), "{\"$$schema\":\"https://ui.shadcn.com/schema/registry.json\",\"name\":\"acme\",\"items\":[{\"name\":\"x\",\"type\":\"registry:ui\",\"files\":[{\"path\":\"x.tsx\"}]}]}")?
+        let empty: Vec<str> = []
+        assert probe_disk_registry(empty.view_of()) is .None
+        let foreign: Vec<str> = [tmp.clone()]
+        assert probe_disk_registry(foreign.view_of()) is .None
+        let sparse = std.path.join(tmp, "sparse")
+        std.sys.Fs.make_dir_all(sparse)?
+        std.sys.write_text(std.path.join(sparse, "registry.json"), embed_test_read(std.path.join(root, "registry.json")))?
+        let sparse_only: Vec<str> = [sparse.clone()]
+        assert probe_disk_registry(sparse_only.view_of()) is .None
+        let mixed: Vec<str> = [tmp.clone(), root.clone()]
+        assert probe_disk_registry(mixed.view_of()) is .Some((.Disk(base), d)) && base == root && d.items.len() > 0u64
+
+        let missing = std.path.join(tmp, "nope")
+        let (code, _, err) = list_with(["--registry", missing.clone()], false)
+        assert code == 1u8
+        assert err.contains("--registry '${missing}' has no registry.json")
+        assert err.contains("or drop --registry to use the registry built into this CLI")
+
+        let (bc, _, be) = list_with(["--registry", tmp.clone()], false)
+        assert bc == 1u8
+        assert be.contains("is not a valid registry.json")
+
+        let loaded = load_registry_with("", true)
+        assert loaded is .Ok((.Embedded, d)) && d.items.len() > 0u64
+    }
+}
+
+test "add --force leaves byte-identical files untouched and restores edited ones" {
+    provide { std.sys.Host } {
+        let tmp = embed_test_tmp("force")
+        defer cleanup_dir(tmp)
+        let out = std.path.join(tmp, "src/ui")
+        let (c1, _, e1) = add_with(["button", "--out", out.clone()], true)
+        assert c1 == 0u8 && e1.is_empty()
+        let btn = std.path.join(out, "button.blood")
+        let tok = std.path.join(out, "tokens.blood")
+        let pristine = embed_test_read(btn)
+        let tok_inode = std.sys.Fs.stat(tok)?.inode
+        std.sys.write_text(btn, "// local edit\n")?
+
+        let (c2, o2, e2) = add_with(["button", "--out", out.clone(), "--force"], true)
+        assert c2 == 0u8 && e2.is_empty()
+        let rep = try { std.json.decode<WriteReport>(o2)? } catch {
+            std.json.Bad { .. } => WriteReport { command: "", out_dir: "", r#namespace: "", written: [], skipped: [] }
+        }
+        assert rep.written.len() == 3u64 && rep.skipped.len() == 0u64
+        assert embed_test_read(btn) == pristine
+        assert std.sys.Fs.stat(tok)?.inode == tok_inode
+    }
+}

@@ -1,0 +1,19 @@
+Package {
+    name: "bloodui_quickstart"
+    version: "0.1.0"
+    entry: "bloodui_quickstart.main"
+    toolchain: "0.0.23"
+    caps: [.Stdio]
+    test_caps: []
+    deps: [
+        Dep {
+            name: "bloodui.site"
+            source: .Git {
+                url: "https://github.com/henriquemeireles7/bloodui.git"
+                tag: "v0.1.0"
+                path: "packages/site"
+            }
+            caps: []
+        }
+    ]
+}

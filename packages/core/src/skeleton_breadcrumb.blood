@@ -1,0 +1,333 @@
+namespace bloodui.core
+
+/// Visual placeholder shape for `render_skeleton`.
+@derive(Copy, Eq, Show)
+pub enum SkeletonVariant {
+    Line,
+    Circle,
+    Card,
+}
+
+/// Configuration properties for `render_skeleton`.
+@derive(Eq, Show)
+pub struct SkeletonProps {
+    pub variant: SkeletonVariant = .Line
+    pub width: str = ""
+    pub height: str = ""
+    pub lines: u64 = 1u64
+    pub label: str = "Loading..."
+}
+
+/// Single step in a hierarchical `render_breadcrumb` trail.
+@derive(Eq, Show)
+pub struct BreadcrumbItem {
+    pub label: str
+    pub href: str = ""
+    pub current: bool = false
+}
+
+/// Configuration properties for `render_breadcrumb`.
+@derive(Eq, Show)
+pub struct BreadcrumbProps {
+    pub items: Vec<BreadcrumbItem> = []
+    pub aria_label: str = "Breadcrumb"
+    pub separator: str = "/"
+}
+
+priv fn skel_is_forbidden_css_byte(b: u8) -> bool {
+    b < 32u8
+        || b == 127u8
+        || b == 59u8
+        || b == 123u8
+        || b == 125u8
+        || b == 60u8
+        || b == 62u8
+        || b == 92u8
+}
+
+@inline(always)
+priv fn skel_starts_forbidden_punct(raw: [u8], pos: u64, lo: u8) -> bool {
+    let n = raw.len()
+    match lo {
+        42u8 => pos + 1u64 < n && raw[pos + 1u64] == 47u8
+        45u8 => starts_with_icase(raw[pos..n], "-moz-binding")
+        47u8 => pos + 1u64 < n && raw[pos + 1u64] == 42u8
+        64u8 => starts_with_icase(raw[pos..n], "@import") || starts_with_icase(raw[pos..n], "@charset")
+        _ => false
+    }
+}
+
+@inline(always)
+priv fn skel_starts_forbidden_word(raw: [u8], pos: u64, lo: u8) -> bool {
+    let tail = raw[pos..raw.len()]
+    match lo {
+        98u8 => starts_with_icase(tail, "behavior:")
+        100u8 => starts_with_icase(tail, "data:")
+        101u8 => starts_with_icase(tail, "expression(")
+        105u8 => starts_with_icase(tail, "image-set(")
+        106u8 => starts_with_icase(tail, "javascript:")
+        115u8 => starts_with_icase(tail, "src(")
+        117u8 => starts_with_icase(tail, "url(")
+        118u8 => starts_with_icase(tail, "vbscript:")
+        _ => false
+    }
+}
+
+priv fn skel_has_forbidden_or_unbalanced(raw: [u8]) -> bool {
+    let n = raw.len()
+    let depth: u64 = 0u64
+    let quote: u8 = 0u8
+    let i: u64 = 0u64
+    while i < n {
+        let b = raw[i]
+        if (b >= 48u8 && b <= 57u8) || b == 32u8 || b == 37u8 || b == 46u8 {
+            i = i + 1u64
+            continue
+        }
+        if skel_is_forbidden_css_byte(b) {
+            return true
+        }
+        let lo = ascii_lower(b)
+        let bad_tok = if lo < 97u8 {
+            skel_starts_forbidden_punct(raw, i, lo)
+        } else {
+            skel_starts_forbidden_word(raw, i, lo)
+        }
+        if bad_tok {
+            return true
+        }
+        if quote != 0u8 {
+            if b == quote {
+                quote = 0u8
+            }
+        } else if b == 39u8 || b == 34u8 {
+            quote = b
+        } else if b == 40u8 {
+            depth = depth + 1u64
+        } else if b == 41u8 {
+            if depth == 0u64 {
+                return true
+            }
+            depth = depth - 1u64
+        }
+        i = i + 1u64
+    }
+    quote != 0u8 || depth != 0u64
+}
+
+/// Validates a CSS property value against CSS/HTML injection payloads, matching `bloodui.themes.sanitize_css_value`.
+pub fn sanitize_css_value(value: str, fallback: str) -> str {
+    let raw: [u8] = value
+    if raw.len() == 0u64 || raw.len() > 256u64 {
+        return fallback.clone()
+    }
+    if skel_has_forbidden_or_unbalanced(raw) {
+        return fallback.clone()
+    }
+    value.clone()
+}
+
+priv fn skel_trim_bounds(raw: [u8]) -> (u64, u64) {
+    let n = raw.len()
+    let start: u64 = 0u64
+    while start < n && (raw[start] == 32u8 || raw[start] == 9u8) {
+        start = start + 1u64
+    }
+    let end = n
+    while end > start && (raw[end - 1u64] == 32u8 || raw[end - 1u64] == 9u8) {
+        end = end - 1u64
+    }
+    (start, end)
+}
+
+priv fn skel_has_quote_byte(raw: [u8]) -> bool {
+    let i: u64 = 0u64
+    while i < raw.len() {
+        let b = raw[i]
+        if b == 34u8 || b == 39u8 || b == 96u8 {
+            return true
+        }
+        i = i + 1u64
+    }
+    false
+}
+
+priv fn skel_sanitize_dim(raw: str) -> str {
+    if raw.is_empty() {
+        return ""
+    }
+    let bs: [u8] = raw
+    let bounds = skel_trim_bounds(bs)
+    let start = bounds.0
+    let end = bounds.1
+    if start >= end || end - start > 256u64 {
+        return ""
+    }
+    let slice = bs[start..end]
+    if skel_has_forbidden_or_unbalanced(slice) || skel_has_quote_byte(slice) {
+        return ""
+    }
+    raw[start..end].clone()
+}
+
+priv fn skel_plain_span(v: SkeletonVariant) -> str {
+    match v {
+        .Line => "<span class=\"bui-skeleton bui-skeleton--line\" aria-hidden=\"true\"></span>"
+        .Circle => "<span class=\"bui-skeleton bui-skeleton--circle\" aria-hidden=\"true\"></span>"
+        .Card => "<span class=\"bui-skeleton bui-skeleton--card\" aria-hidden=\"true\"></span>"
+    }
+}
+
+priv fn skel_variant_class(v: SkeletonVariant) -> str {
+    match v {
+        .Line => "bui-skeleton bui-skeleton--line"
+        .Circle => "bui-skeleton bui-skeleton--circle"
+        .Card => "bui-skeleton bui-skeleton--card"
+    }
+}
+
+priv fn skel_build_styled_span(v: SkeletonVariant, width: str, height: str) -> std.bytes.Bytes {
+    let buf = std.bytes.Bytes.with_capacity(96u64 + width.len() + height.len())
+    buf.push_str("<span class=\"")
+    buf.push_str(skel_variant_class(v))
+    buf.push_str("\" aria-hidden=\"true\" style=\"")
+    if !width.is_empty() {
+        buf.push_str("width:")
+        push_escaped_attr(mut buf, width)
+    }
+    if !width.is_empty() && !height.is_empty() {
+        buf.push_str(";")
+    }
+    if !height.is_empty() {
+        buf.push_str("height:")
+        push_escaped_attr(mut buf, height)
+    }
+    buf.push_str("\"></span>")
+    buf
+}
+
+/// Renders an accessible loading skeleton placeholder group (`role="status"`, `aria-busy="true"`),
+/// clamping `lines` to `[1, 20]` and sanitizing inline `width`/`height` via `sanitize_css_value`.
+pub fn render_skeleton(props: SkeletonProps) -> str {
+    let count = if props.lines == 0u64 {
+        1u64
+    } else if props.lines > 20u64 {
+        20u64
+    } else {
+        props.lines
+    }
+    let lbl = if props.label.is_empty() { "Loading..." } else { props.label }
+    let safe_w = skel_sanitize_dim(props.width)
+    let safe_h = skel_sanitize_dim(props.height)
+    let out = std.bytes.Bytes.with_capacity(96u64 + lbl.len() + count * (88u64 + safe_w.len() + safe_h.len()))
+    out.push_str("<div class=\"bui-skeleton-group\" role=\"status\" aria-busy=\"true\" aria-label=\"")
+    push_escaped_attr(mut out, lbl)
+    out.push_str("\">")
+    if safe_w.is_empty() && safe_h.is_empty() {
+        let plain = skel_plain_span(props.variant)
+        let i: u64 = 0u64
+        while i < count {
+            out.push_str(plain)
+            i = i + 1u64
+        }
+    } else {
+        let span_buf = skel_build_styled_span(props.variant, safe_w, safe_h)
+        let span_bytes = span_buf.view_of()
+        let i: u64 = 0u64
+        while i < count {
+            out.push_bytes(span_bytes)
+            i = i + 1u64
+        }
+    }
+    out.push_str("</div>")
+    bytes_to_str(move out)
+}
+
+priv const BC_DEFAULT_SEP_PREFIX: str = "<li class=\"bui-breadcrumb-item\"><span class=\"bui-breadcrumb-sep\" aria-hidden=\"true\">/</span>"
+
+priv fn bc_has_explicit_current(items: [BreadcrumbItem]) -> bool {
+    let i: u64 = 0u64
+    while i < items.len() {
+        if items[i].current {
+            return true
+        }
+        i = i + 1u64
+    }
+    false
+}
+
+priv fn bc_build_sep_prefix(sep: str) -> std.bytes.Bytes {
+    let buf = std.bytes.Bytes.with_capacity(96u64 + sep.len())
+    buf.push_str("<li class=\"bui-breadcrumb-item\"><span class=\"bui-breadcrumb-sep\" aria-hidden=\"true\">")
+    push_escaped_html(mut buf, sep)
+    buf.push_str("</span>")
+    buf
+}
+
+priv fn bc_push_item_body(mut out: std.bytes.Bytes, item: BreadcrumbItem, is_current: bool) {
+    if is_current {
+        out.push_str("<span class=\"bui-breadcrumb-current\" aria-current=\"page\">")
+        push_escaped_html(mut out, item.label)
+        out.push_str("</span></li>")
+        return
+    }
+    let mark = out.len()
+    out.push_str("<a class=\"bui-breadcrumb-link\" href=\"")
+    if push_sanitized_url_attr(mut out, item.href) {
+        out.push_str("\">")
+        push_escaped_html(mut out, item.label)
+        out.push_str("</a></li>")
+    } else {
+        out.truncate(mark)
+        out.push_str("<span class=\"bui-breadcrumb-text\">")
+        push_escaped_html(mut out, item.label)
+        out.push_str("</span></li>")
+    }
+}
+
+/// Renders an accessible breadcrumb navigation landmark (`<nav>` + `<ol>`).
+/// Returns `""` for an empty item list; marks the explicit `current` item (or last item) with `aria-current="page"` as a plain `<span>`.
+pub fn render_breadcrumb(props: BreadcrumbProps) -> str {
+    let n = props.items.len()
+    if n == 0u64 {
+        return ""
+    }
+    let aria_lbl = if props.aria_label.is_empty() { "Breadcrumb" } else { props.aria_label }
+    let use_default_sep = props.separator.is_empty() || props.separator == "/"
+    let explicit_cur = bc_has_explicit_current(props.items.view_of())
+    let out = std.bytes.Bytes.with_capacity(128u64 + aria_lbl.len() + n * 160u64)
+    out.push_str("<nav class=\"bui-breadcrumb\" aria-label=\"")
+    push_escaped_attr(mut out, aria_lbl)
+    out.push_str("\"><ol class=\"bui-breadcrumb-list\">")
+    if use_default_sep {
+        let i: u64 = 0u64
+        while i < n {
+            if i == 0u64 {
+                out.push_str("<li class=\"bui-breadcrumb-item\">")
+            } else {
+                out.push_str(BC_DEFAULT_SEP_PREFIX)
+            }
+            let item = props.items[i]
+            let is_cur = if explicit_cur { item.current } else { i + 1u64 == n }
+            bc_push_item_body(mut out, item, is_cur)
+            i = i + 1u64
+        }
+    } else {
+        let sep_buf = bc_build_sep_prefix(props.separator)
+        let sep_bytes = sep_buf.view_of()
+        let i: u64 = 0u64
+        while i < n {
+            if i == 0u64 {
+                out.push_str("<li class=\"bui-breadcrumb-item\">")
+            } else {
+                out.push_bytes(sep_bytes)
+            }
+            let item = props.items[i]
+            let is_cur = if explicit_cur { item.current } else { i + 1u64 == n }
+            bc_push_item_body(mut out, item, is_cur)
+            i = i + 1u64
+        }
+    }
+    out.push_str("</ol></nav>")
+    bytes_to_str(move out)
+}

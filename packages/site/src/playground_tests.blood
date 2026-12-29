@@ -1,0 +1,114 @@
+namespace bloodui.site
+
+test "sanitize_base64 allows valid ASCII base64 and strips whitespace and injection chars" {
+    assert sanitize_base64("") == ""
+    assert sanitize_base64("AGFzbQEAAA==") == "AGFzbQEAAA=="
+    assert sanitize_base64("  AGFz\nbQE+\r\n/A==\t ") == "AGFzbQE+/A=="
+    let poisoned = "AAA</script><script>alert('xss');\"`\\</script>==="
+    let cleaned = sanitize_base64(poisoned)
+    assert !cleaned.contains("<")
+    assert !cleaned.contains(">")
+    assert !cleaned.contains("'")
+    assert !cleaned.contains("\"")
+    assert !cleaned.contains(";")
+    assert !cleaned.contains("(")
+    assert !cleaned.contains(")")
+    assert !cleaned.contains("`")
+    assert !cleaned.contains("\\")
+    assert !cleaned.contains("</script")
+    assert cleaned.contains("AAA")
+    assert cleaned.contains("===")
+}
+
+test "render_offline_playground emits valid offline HTML5 with zero external links or URLs" {
+    let html = render_offline_playground(PlaygroundConfig {})
+    assert html.contains("<!DOCTYPE html>")
+    assert html.contains("<html lang=\"en\" data-theme=\"light\">")
+    assert html.contains("bloodui Offline WCAG &amp; Component Playground")
+    assert html.contains("--bui-bg:")
+    assert html.contains("--bui-accent:")
+    assert html.contains("Wasm bundle not embedded")
+    assert html.contains("id=\"pg-wasm-status\"")
+    assert html.contains("id=\"pg-ratio\"")
+    assert html.contains("id=\"pg-pill-aa-normal\"")
+    assert html.contains("id=\"pg-pill-aa-large\"")
+    assert html.contains("id=\"pg-pill-aaa\"")
+    assert html.contains("id=\"pg-ink-swatch\"")
+    assert html.contains("id=\"pg-contrast-sample\"")
+    assert html.contains("id=\"pg-comp\"")
+    assert html.contains("id=\"pg-variant\"")
+    assert html.contains("id=\"pg-preview\"")
+    assert html.contains("id=\"pg-arena-stats\"")
+    assert html.contains("id=\"pg-html-out\"")
+    assert html.contains("id=\"pg-xss-btn\"")
+    assert html.contains("data-bui-theme-toggle")
+    assert html.contains("data-bui-popover")
+    assert html.contains("ARENA_SIZE=65536,IN_CAP=16384,OUT_CAP=49152")
+    assert html.contains("bui_contrast_ratio_x100")
+    assert html.contains("bui_wcag_level")
+    assert html.contains("bui_pick_ink_rgb")
+    assert html.contains("bui_render_button")
+    assert html.contains("bui_render_badge")
+    assert html.contains("bui_render_alert")
+    assert html.contains("bui_render_card")
+    assert html.contains("bui_render_popover")
+    assert html.contains("bui_render_theme_vars")
+    assert html.contains("bui_sanitize_url")
+    assert html.contains("/^[0-9a-fA-F]{6}$/")
+    assert html.contains("/^[0-9a-fA-F]{3}$/")
+    assert !html.contains("http://")
+    assert !html.contains("https://")
+    assert !html.contains("<script src")
+    assert !html.contains("<link rel=\"stylesheet\"")
+}
+
+test "render_offline_playground respects dark mode, preset selection, and embedded wasm metrics" {
+    let html = render_offline_playground(PlaygroundConfig {
+        title: "Obsidian Studio Lab",
+        preset: .Obsidian,
+        default_mode: .Dark,
+        wasm_base64: "AGFzbQEAAA==",
+        wasm_raw_bytes: 18432u64,
+        wasm_gzip_bytes: 7168u64,
+    })
+    assert html.contains("<html lang=\"en\" data-theme=\"dark\">")
+    assert html.contains("const WASM_B64=\"AGFzbQEAAA==\";")
+    assert html.contains("const PG_INIT={preset:1,rawBytes:18432,gzipBytes:7168};")
+    assert html.contains("18.0 KB raw · 7.0 KB gz · Loading Wasm32 Arena...")
+    assert html.contains("data-pg-preset=\"1\" aria-pressed=\"true\"")
+    assert html.contains("data-pg-preset=\"0\" aria-pressed=\"false\"")
+    assert html.contains("data-bui-theme-toggle aria-pressed=\"true\"")
+    assert html.contains("Wasm32 Arena Ready")
+    assert !html.contains("Wasm bundle not embedded\"")
+}
+
+test "render_offline_playground blocks XSS payloads in title and wasm_base64" {
+    let html = render_offline_playground(PlaygroundConfig {
+        title: "<script>alert(1)</script>",
+        preset: .Forest,
+        default_mode: .Light,
+        wasm_base64: "AAA</script><script>evil()",
+        wasm_raw_bytes: 2048u64,
+        wasm_gzip_bytes: 0u64,
+    })
+    assert html.contains("&lt;script&gt;alert(1)&lt;/script&gt;")
+    assert !html.contains("<script>alert(1)</script>")
+    assert !html.contains("<script>evil()")
+    assert !html.contains("AAA</script>")
+    assert html.contains("const WASM_B64=\"AAA/scriptscriptevil\";")
+    assert html.contains("data-pg-preset=\"2\" aria-pressed=\"true\"")
+    assert html.contains("2.0 KB raw · Loading Wasm32 Arena...")
+}
+
+test "render_embedded_offline_playground bundles verified bloodui.wasm under 30 KB gzipped" {
+    assert WASM_RAW_BYTES > 0u64
+    assert WASM_GZIP_BYTES > 0u64
+    assert WASM_GZIP_BYTES <= 30720u64
+    assert sanitize_base64(WASM_BASE64) == WASM_BASE64
+    let html = render_embedded_offline_playground(.Paper, .Light)
+    assert html.contains("const WASM_B64=\"AGFzbQE")
+    assert html.contains("rawBytes:${WASM_RAW_BYTES}")
+    assert html.contains("gzipBytes:${WASM_GZIP_BYTES}")
+    assert !html.contains("http://")
+    assert !html.contains("https://")
+}

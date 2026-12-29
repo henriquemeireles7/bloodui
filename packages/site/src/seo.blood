@@ -1,0 +1,772 @@
+namespace bloodui.site
+
+/// OpenGraph, Twitter card, and canonical link metadata for `<head>`.
+@derive(Eq, Show)
+pub struct OpenGraphMeta {
+    pub title: str = ""
+    pub description: str = ""
+    pub og_type: str = "website"
+    pub url: str = ""
+    pub image: str = ""
+    pub site_name: str = ""
+    pub twitter_card: str = "summary_large_image"
+    pub twitter_handle: str = ""
+}
+
+priv fn push_meta_prop(mut out: std.bytes.Bytes, prop: str, value: str) {
+    if value.is_empty() {
+        return
+    }
+    out.push_str("<meta property=\"")
+    out.push_str(prop)
+    out.push_str("\" content=\"")
+    bloodui.core.push_escaped_attr(mut out, value)
+    out.push_str("\"/>\n")
+}
+
+priv fn push_meta_name(mut out: std.bytes.Bytes, name: str, value: str) {
+    if value.is_empty() {
+        return
+    }
+    out.push_str("<meta name=\"")
+    out.push_str(name)
+    out.push_str("\" content=\"")
+    bloodui.core.push_escaped_attr(mut out, value)
+    out.push_str("\"/>\n")
+}
+
+priv fn safe_non_hash_url(url: str) -> str {
+    if url.is_empty() {
+        return ""
+    }
+    let clean = bloodui.core.sanitize_url(url)
+    if clean == "#" { "" } else { clean }
+}
+
+priv fn push_open_graph_fields_into(
+    mut out: std.bytes.Bytes,
+    title: str,
+    description: str,
+    og_type: str,
+    site_name: str,
+    safe_url: str,
+    safe_img: str,
+    card: str,
+    twitter_handle: str,
+) {
+    let eff_type = if og_type.is_empty() { "website" } else { og_type }
+    let eff_card = if card.is_empty() { "summary" } else { card }
+    push_meta_prop(mut out, "og:title", title)
+    push_meta_prop(mut out, "og:description", description)
+    push_meta_prop(mut out, "og:type", eff_type)
+    push_meta_prop(mut out, "og:site_name", site_name)
+    push_meta_prop(mut out, "og:url", safe_url)
+    push_meta_prop(mut out, "og:image", safe_img)
+    push_meta_name(mut out, "twitter:card", eff_card)
+    push_meta_name(mut out, "twitter:title", title)
+    push_meta_name(mut out, "twitter:description", description)
+    push_meta_name(mut out, "twitter:site", twitter_handle)
+    if !safe_url.is_empty() {
+        out.push_str("<link rel=\"canonical\" href=\"")
+        bloodui.core.push_escaped_attr(mut out, safe_url)
+        out.push_str("\"/>\n")
+    }
+}
+
+priv fn push_open_graph_tags_into(mut out: std.bytes.Bytes, og: OpenGraphMeta) {
+    let safe_url = safe_non_hash_url(og.url)
+    let safe_img = safe_non_hash_url(og.image)
+    push_open_graph_fields_into(
+        mut out,
+        og.title,
+        og.description,
+        og.og_type,
+        og.site_name,
+        safe_url,
+        safe_img,
+        og.twitter_card,
+        og.twitter_handle,
+    )
+}
+
+/// Renders escaped OpenGraph, Twitter card, and `<link rel="canonical">` meta tags.
+pub fn render_open_graph_tags(og: OpenGraphMeta) -> str {
+    let cap = 384u64 + (og.title.len() + og.description.len()) * 2u64 + og.url.len() * 2u64 + og.image.len()
+    let out = std.bytes.Bytes.with_capacity(cap)
+    push_open_graph_tags_into(mut out, og)
+    bytes_to_str(move out)
+}
+
+/// Structured JSON-LD document embedded in `<script type="application/ld+json">`.
+@derive(Eq, Show)
+pub struct JsonLdDoc {
+    pub schema_type: str = "WebPage"
+    pub name: str = ""
+    pub description: str = ""
+    pub url: str = ""
+    pub image: str = ""
+    pub author: str = ""
+    pub date_published: str = ""
+}
+
+priv fn hex_nibble(n: u8) -> u8 {
+    if n < 10u8 { 48u8 + n } else { 87u8 + n }
+}
+
+priv fn push_json_ctrl(mut out: std.bytes.Bytes, b: u8) {
+    out.push_str("\\u00")
+    out.push_byte(hex_nibble((b >> 4u8) & 15u8))
+    out.push_byte(hex_nibble(b & 15u8))
+}
+
+@inline(always)
+priv fn is_json_escape_byte(b: u8) -> bool {
+    b < 32u8 || b == 34u8 || b == 92u8 || b == 60u8 || b == 62u8 || b == 38u8
+}
+
+priv fn push_json_escaped_byte(mut out: std.bytes.Bytes, b: u8) {
+    match b {
+        34u8 => out.push_str("\\\"")
+        92u8 => out.push_str("\\\\")
+        10u8 => out.push_str("\\n")
+        13u8 => out.push_str("\\r")
+        9u8 => out.push_str("\\t")
+        60u8 => out.push_str("\\u003c")
+        62u8 => out.push_str("\\u003e")
+        38u8 => out.push_str("\\u0026")
+        _ => push_json_ctrl(mut out, b)
+    }
+}
+
+priv fn is_utf8_line_sep_at(raw: [u8], i: u64) -> bool {
+    i + 2u64 < raw.len()
+        && raw[i] == 226u8
+        && raw[i + 1u64] == 128u8
+        && (raw[i + 2u64] == 168u8 || raw[i + 2u64] == 169u8)
+}
+
+priv fn push_utf8_line_sep(mut out: std.bytes.Bytes, raw: [u8], last: u64, i: u64) {
+    if i > last {
+        out.push_bytes(raw[last..i])
+    }
+    if raw[i + 2u64] == 168u8 {
+        out.push_str("\\u2028")
+    } else {
+        out.push_str("\\u2029")
+    }
+}
+
+priv fn push_json_str(mut out: std.bytes.Bytes, s: str) {
+    let raw: [u8] = s
+    let n = raw.len()
+    out.push_byte(34u8)
+    let last: u64 = 0u64
+    let i: u64 = 0u64
+    while i < n {
+        let b = raw[i]
+        if is_json_escape_byte(b) {
+            if i > last {
+                out.push_bytes(raw[last..i])
+            }
+            push_json_escaped_byte(mut out, b)
+            last = i + 1u64
+            i = last
+        } else if b == 226u8 && is_utf8_line_sep_at(raw, i) {
+            push_utf8_line_sep(mut out, raw, last, i)
+            last = i + 3u64
+            i = last
+        } else {
+            i = i + 1u64
+        }
+    }
+    if last < n {
+        out.push_bytes(raw[last..n])
+    }
+    out.push_byte(34u8)
+}
+
+priv fn push_json_field(mut out: std.bytes.Bytes, key: str, value: str) {
+    if value.is_empty() {
+        return
+    }
+    out.push_str(",")
+    push_json_str(mut out, key)
+    out.push_str(":")
+    push_json_str(mut out, value)
+}
+
+priv fn push_json_ld_fields_into(
+    mut out: std.bytes.Bytes,
+    schema_type: str,
+    name: str,
+    description: str,
+    safe_url: str,
+    safe_img: str,
+    author: str,
+    date_published: str,
+) {
+    let stype = if schema_type.is_empty() { "WebPage" } else { schema_type }
+    out.push_str("<script type=\"application/ld+json\">{\"@context\":\"https://schema.org\",\"@type\":")
+    push_json_str(mut out, stype)
+    push_json_field(mut out, "name", name)
+    push_json_field(mut out, "description", description)
+    push_json_field(mut out, "url", safe_url)
+    push_json_field(mut out, "image", safe_img)
+    push_json_field(mut out, "author", author)
+    push_json_field(mut out, "datePublished", date_published)
+    out.push_str("}</script>")
+}
+
+priv fn push_json_ld_into(mut out: std.bytes.Bytes, doc: JsonLdDoc) {
+    push_json_ld_fields_into(
+        mut out,
+        doc.schema_type,
+        doc.name,
+        doc.description,
+        safe_non_hash_url(doc.url),
+        safe_non_hash_url(doc.image),
+        doc.author,
+        doc.date_published,
+    )
+}
+
+/// Renders a JSON-LD `<script type="application/ld+json">` tag with `<` escaped as `\u003c` and U+2028/U+2029 escaped so it cannot break out of `<script>`.
+pub fn render_json_ld(doc: JsonLdDoc) -> str {
+    let cap = 256u64 + doc.name.len() + doc.description.len() + doc.url.len() + doc.image.len() + doc.author.len()
+    let out = std.bytes.Bytes.with_capacity(cap)
+    push_json_ld_into(mut out, doc)
+    bytes_to_str(move out)
+}
+
+/// Single URL entry for `render_sitemap_xml`.
+@derive(Eq, Show)
+pub struct SitemapEntry {
+    pub loc: str
+    pub lastmod: str = ""
+    pub changefreq: str = ""
+    pub priority: str = ""
+}
+
+@inline(always)
+priv fn is_xml_fast_pass(b: u8) -> bool {
+    (b > 62u8 && b != 127u8) || (b >= 40u8 && b <= 59u8) || b == 32u8
+}
+
+@inline(always)
+priv fn is_xml_special(b: u8) -> bool {
+    b == 38u8 || b == 60u8 || b == 62u8 || b == 34u8 || b == 39u8
+}
+
+@inline(always)
+priv fn is_illegal_xml_ctrl(b: u8) -> bool {
+    (b < 32u8 && b != 9u8 && b != 10u8 && b != 13u8) || b == 127u8
+}
+
+@inline(always)
+priv fn push_xml_entity(mut out: std.bytes.Bytes, b: u8) {
+    if b == 39u8 {
+        out.push_str("&apos;")
+    } else {
+        bloodui.core.push_escaped_html_byte(mut out, b)
+    }
+}
+
+priv fn find_first_xml_hit(raw: [u8]) -> u64 {
+    let n = raw.len()
+    let i: u64 = 0u64
+    while i < n {
+        let b = raw[i]
+        if !is_xml_fast_pass(b) && (is_xml_special(b) || is_illegal_xml_ctrl(b)) {
+            return i
+        }
+        i = i + 1u64
+    }
+    n
+}
+
+priv fn push_xml_escaped_from(mut out: std.bytes.Bytes, raw: [u8], start: u64) {
+    let n = raw.len()
+    let last: u64 = 0u64
+    let i = start
+    while i < n {
+        let b = raw[i]
+        if !is_xml_fast_pass(b) {
+            if is_xml_special(b) {
+                if i > last {
+                    out.push_bytes(raw[last..i])
+                }
+                push_xml_entity(mut out, b)
+                last = i + 1u64
+            } else if is_illegal_xml_ctrl(b) {
+                if i > last {
+                    out.push_bytes(raw[last..i])
+                }
+                last = i + 1u64
+            }
+        }
+        i = i + 1u64
+    }
+    if last < n {
+        out.push_bytes(raw[last..n])
+    }
+}
+
+priv fn push_xml_escaped_bytes(mut out: std.bytes.Bytes, raw: [u8]) {
+    push_xml_escaped_from(mut out, raw, 0u64)
+}
+
+priv fn push_xml_escaped(mut out: std.bytes.Bytes, s: str) {
+    let raw: [u8] = s
+    push_xml_escaped_from(mut out, raw, 0u64)
+}
+
+/// Escapes XML special characters (`&`, `<`, `>`, `"`, `'`) and strips illegal XML 1.0 C0/DEL control bytes.
+pub fn escape_xml(s: str) -> str {
+    let raw: [u8] = s
+    let n = raw.len()
+    let first = find_first_xml_hit(raw)
+    if first == n {
+        return s.clone()
+    }
+    let out = std.bytes.Bytes.with_capacity(n + 16u64)
+    push_xml_escaped_from(mut out, raw, first)
+    bytes_to_str(move out)
+}
+
+priv fn push_xml_tag(mut out: std.bytes.Bytes, tag: str, value: str) {
+    if value.is_empty() {
+        return
+    }
+    out.push_str("    <")
+    out.push_str(tag)
+    out.push_str(">")
+    push_xml_escaped(mut out, value)
+    out.push_str("</")
+    out.push_str(tag)
+    out.push_str(">\n")
+}
+
+/// Renders a valid XML sitemap (`sitemap.xml`) with XML entity escaping and illegal XML 1.0 control-byte stripping.
+pub fn render_sitemap_xml(entries: [SitemapEntry]) -> str {
+    let out = std.bytes.Bytes.with_capacity(256u64 + entries.len() * 140u64)
+    out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
+    out.push_str("<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n")
+    let i: u64 = 0u64
+    while i < entries.len() {
+        let e = entries[i]
+        let safe_loc = safe_non_hash_url(e.loc)
+        if !safe_loc.is_empty() {
+            out.push_str("  <url>\n")
+            push_xml_tag(mut out, "loc", safe_loc)
+            push_xml_tag(mut out, "lastmod", e.lastmod)
+            push_xml_tag(mut out, "changefreq", e.changefreq)
+            push_xml_tag(mut out, "priority", e.priority)
+            out.push_str("  </url>\n")
+        }
+        i = i + 1u64
+    }
+    out.push_str("</urlset>\n")
+    bytes_to_str(move out)
+}
+
+/// Configuration for `render_robots_txt`.
+@derive(Eq, Show)
+pub struct RobotsConfig {
+    pub user_agent: str = "*"
+    pub allow_paths: Vec<str> = []
+    pub disallow_paths: Vec<str> = []
+    pub sitemap_url: str = ""
+}
+
+@inline(always)
+priv fn is_ctrl_byte(b: u8) -> bool {
+    b < 32u8 || b == 127u8
+}
+
+priv fn push_stripped_ctrl_range(mut out: std.bytes.Bytes, raw: [u8], lo: u64, hi: u64) {
+    let last = lo
+    let i = lo
+    while i < hi {
+        if is_ctrl_byte(raw[i]) {
+            if i > last {
+                out.push_bytes(raw[last..i])
+            }
+            last = i + 1u64
+        }
+        i = i + 1u64
+    }
+    if last < hi {
+        out.push_bytes(raw[last..hi])
+    }
+}
+
+priv fn strip_ctrl_bytes(s: str) -> str {
+    let raw: [u8] = s
+    let n = raw.len()
+    let first: u64 = 0u64
+    while first < n && !is_ctrl_byte(raw[first]) {
+        first = first + 1u64
+    }
+    if first == n {
+        return s.clone()
+    }
+    let out = std.bytes.Bytes.with_capacity(n)
+    if first > 0u64 {
+        out.push_bytes(raw[0u64..first])
+    }
+    push_stripped_ctrl_range(mut out, raw, first + 1u64, n)
+    bytes_to_str(move out)
+}
+
+@inline(always)
+priv fn trim_ascii_bounds(raw: [u8]) -> (u64, u64) {
+    bloodui.core.trim_ascii_bounds(raw)
+}
+
+priv fn trim_ascii_str(s: str) -> str {
+    let raw: [u8] = s
+    let (lo, hi) = trim_ascii_bounds(raw)
+    s[lo..hi].clone()
+}
+
+priv fn push_robots_directives(mut out: std.bytes.Bytes, directive: str, paths: [str]) {
+    let i: u64 = 0u64
+    while i < paths.len() {
+        let clean = strip_ctrl_bytes(paths[i])
+        if !clean.is_empty() {
+            out.push_str(directive)
+            out.push_str(": ")
+            out.push_str(clean)
+            out.push_str("\n")
+        }
+        i = i + 1u64
+    }
+}
+
+/// Renders a clean `robots.txt` file with C0/DEL control-byte sanitization against directive injection.
+pub fn render_robots_txt(cfg: RobotsConfig) -> str {
+    let ua = trim_ascii_str(strip_ctrl_bytes(cfg.user_agent))
+    let agent = if ua.is_empty() { "*" } else { ua }
+    let cap = 128u64 + (cfg.allow_paths.len() + cfg.disallow_paths.len()) * 32u64 + cfg.sitemap_url.len()
+    let out = std.bytes.Bytes.with_capacity(cap)
+    out.push_str("User-agent: ")
+    out.push_str(agent)
+    out.push_str("\n")
+    push_robots_directives(mut out, "Allow", cfg.allow_paths.view_of())
+    push_robots_directives(mut out, "Disallow", cfg.disallow_paths.view_of())
+    let sm = safe_non_hash_url(strip_ctrl_bytes(cfg.sitemap_url))
+    if !sm.is_empty() {
+        out.push_str("\nSitemap: ")
+        out.push_str(sm)
+        out.push_str("\n")
+    }
+    bytes_to_str(move out)
+}
+
+/// Documentation link entry for `render_llms_txt`.
+@derive(Eq, Show)
+pub struct LlmsDocLink {
+    pub title: str
+    pub url: str
+    pub summary: str = ""
+}
+
+/// Named H2 link section for `render_llms_txt`; set `optional: true` to emit under `## Optional`.
+@derive(Eq, Show)
+pub struct LlmsSection {
+    pub name: str
+    pub links: Vec<LlmsDocLink> = []
+    pub optional: bool = false
+}
+
+/// Configuration for `render_llms_txt` following the `llms.txt` discovery convention.
+@derive(Eq, Show)
+pub struct LlmsTxtConfig {
+    pub project_name: str
+    pub tagline: str = ""
+    pub overview: str = ""
+    pub links: Vec<LlmsDocLink> = []
+    pub sections: Vec<LlmsSection> = []
+}
+
+@inline(always)
+priv fn is_llms_url_drop(b: u8) -> bool {
+    b <= 32u8 || b == 127u8 || b == 40u8 || b == 41u8
+}
+
+@inline(always)
+priv fn is_llms_title_special(b: u8) -> bool {
+    b < 32u8 || (b >= 91u8 && b <= 93u8) || b == 127u8
+}
+
+priv fn push_llms_escaped_title(mut out: std.bytes.Bytes, s: str) {
+    let raw: [u8] = s
+    let n = raw.len()
+    let last: u64 = 0u64
+    let i: u64 = 0u64
+    while i < n {
+        let b = raw[i]
+        if is_llms_title_special(b) {
+            if i > last {
+                out.push_bytes(raw[last..i])
+            }
+            if b >= 91u8 && b <= 93u8 {
+                out.push_byte(92u8)
+                out.push_byte(b)
+            }
+            last = i + 1u64
+        }
+        i = i + 1u64
+    }
+    if last < n {
+        out.push_bytes(raw[last..n])
+    }
+}
+
+priv fn push_llms_section_name(mut out: std.bytes.Bytes, name: str) {
+    let raw: [u8] = name
+    let n = raw.len()
+    let lo: u64 = 0u64
+    while lo < n && (raw[lo] <= 32u8 || raw[lo] == 127u8 || raw[lo] == 35u8) {
+        lo = lo + 1u64
+    }
+    let hi = n
+    while hi > lo && (raw[hi - 1u64] <= 32u8 || raw[hi - 1u64] == 127u8) {
+        hi = hi - 1u64
+    }
+    if lo >= hi {
+        out.push_str("Links")
+    } else {
+        push_stripped_ctrl_range(mut out, raw, lo, hi)
+    }
+}
+
+priv fn has_visible_llms_byte(raw: [u8]) -> bool {
+    let i: u64 = 0u64
+    while i < raw.len() {
+        let b = raw[i]
+        if b > 32u8 && b != 127u8 {
+            return true
+        }
+        i = i + 1u64
+    }
+    false
+}
+
+priv fn push_llms_overview_line(mut out: std.bytes.Bytes, raw: [u8], lo: u64, hi: u64) {
+    let p = lo
+    while p < hi && (raw[p] == 32u8 || is_ctrl_byte(raw[p])) {
+        p = p + 1u64
+    }
+    if p > lo {
+        push_stripped_ctrl_range(mut out, raw, lo, p)
+    }
+    if p < hi && raw[p] == 35u8 {
+        out.push_byte(92u8)
+    }
+    if p < hi {
+        push_stripped_ctrl_range(mut out, raw, p, hi)
+    }
+}
+
+priv fn push_llms_overview(mut out: std.bytes.Bytes, s: str) {
+    let raw: [u8] = s
+    let n = raw.len()
+    if !has_visible_llms_byte(raw) {
+        return
+    }
+    out.push_byte(10u8)
+    let i: u64 = 0u64
+    while i < n {
+        let lo = i
+        while i < n && raw[i] != 10u8 && raw[i] != 13u8 {
+            i = i + 1u64
+        }
+        push_llms_overview_line(mut out, raw, lo, i)
+        out.push_byte(10u8)
+        if i < n && raw[i] == 13u8 && i + 1u64 < n && raw[i + 1u64] == 10u8 {
+            i = i + 2u64
+        } else if i < n {
+            i = i + 1u64
+        }
+    }
+}
+
+priv fn has_fast_http_prefix(raw: [u8]) -> bool {
+    let n = raw.len()
+    if n > 8u64 && raw[0u64] == 104u8 && raw[1u64] == 116u8 && raw[2u64] == 116u8 && raw[3u64] == 112u8 {
+        if raw[4u64] == 115u8 && raw[5u64] == 58u8 && raw[6u64] == 47u8 && raw[7u64] == 47u8 {
+            return true
+        }
+        return raw[4u64] == 58u8 && raw[5u64] == 47u8 && raw[6u64] == 47u8
+    }
+    n > 0u64 && raw[0u64] == 47u8 && (n == 1u64 || (raw[1u64] != 47u8 && raw[1u64] != 92u8))
+}
+
+priv fn is_fast_safe_llms_url(raw: [u8]) -> bool {
+    if !has_fast_http_prefix(raw) {
+        return false
+    }
+    let i: u64 = 0u64
+    while i < raw.len() {
+        if is_llms_url_drop(raw[i]) {
+            return false
+        }
+        i = i + 1u64
+    }
+    true
+}
+
+priv fn sanitize_llms_url(url: str) -> str {
+    let checked = safe_non_hash_url(url)
+    if checked.is_empty() {
+        return ""
+    }
+    let raw: [u8] = checked
+    let n = raw.len()
+    let first: u64 = 0u64
+    while first < n && !is_llms_url_drop(raw[first]) {
+        first = first + 1u64
+    }
+    if first == n {
+        return checked
+    }
+    let out = std.bytes.Bytes.with_capacity(n)
+    if first > 0u64 {
+        out.push_bytes(raw[0u64..first])
+    }
+    let last = first + 1u64
+    let i = last
+    while i < n {
+        if is_llms_url_drop(raw[i]) {
+            if i > last {
+                out.push_bytes(raw[last..i])
+            }
+            last = i + 1u64
+        }
+        i = i + 1u64
+    }
+    if last < n {
+        out.push_bytes(raw[last..n])
+    }
+    bytes_to_str(move out)
+}
+
+priv fn push_llms_prefixed_ctrl(mut out: std.bytes.Bytes, prefix: str, s: str, suffix_nl: bool) {
+    let raw: [u8] = s
+    let n = raw.len()
+    let first: u64 = 0u64
+    while first < n && is_ctrl_byte(raw[first]) {
+        first = first + 1u64
+    }
+    if first == n {
+        return
+    }
+    out.push_str(prefix)
+    push_stripped_ctrl_range(mut out, raw, first, n)
+    if suffix_nl {
+        out.push_byte(10u8)
+    }
+}
+
+priv fn push_llms_link_row(mut out: std.bytes.Bytes, item: LlmsDocLink, safe_url: str) {
+    out.push_str("- [")
+    push_llms_escaped_title(mut out, item.title)
+    out.push_str("](")
+    out.push_str(safe_url)
+    out.push_byte(41u8)
+    push_llms_prefixed_ctrl(mut out, ": ", item.summary, false)
+    out.push_byte(10u8)
+}
+
+priv fn emit_llms_section_header(mut out: std.bytes.Bytes, heading: str, sanitize_heading: bool) {
+    out.push_str("\n## ")
+    if sanitize_heading {
+        push_llms_section_name(mut out, heading)
+    } else {
+        out.push_str(heading)
+    }
+    out.push_str("\n\n")
+}
+
+priv fn push_llms_section_links(
+    mut out: std.bytes.Bytes,
+    heading: str,
+    sanitize_heading: bool,
+    links: [LlmsDocLink],
+    emitted: bool,
+) -> bool {
+    let has_hdr = emitted
+    let i: u64 = 0u64
+    while i < links.len() {
+        let item = links[i]
+        let url_raw: [u8] = item.url
+        let safe_url = if is_fast_safe_llms_url(url_raw) { item.url } else { sanitize_llms_url(item.url) }
+        if !safe_url.is_empty() {
+            if !has_hdr {
+                emit_llms_section_header(mut out, heading, sanitize_heading)
+                has_hdr = true
+            }
+            push_llms_link_row(mut out, item, safe_url)
+        }
+        i = i + 1u64
+    }
+    has_hdr
+}
+
+priv fn llms_links_bytes(links: [LlmsDocLink]) -> u64 {
+    let total: u64 = 0u64
+    let i: u64 = 0u64
+    while i < links.len() {
+        let l = links[i]
+        total = total + l.title.len() + l.url.len() + l.summary.len() + 16u64
+        i = i + 1u64
+    }
+    total
+}
+
+priv fn llms_output_cap(cfg: LlmsTxtConfig) -> u64 {
+    let cap = 64u64 + cfg.project_name.len() + cfg.tagline.len() + cfg.overview.len() + llms_links_bytes(cfg.links.view_of())
+    let i: u64 = 0u64
+    while i < cfg.sections.len() {
+        let sec = cfg.sections[i]
+        cap = cap + sec.name.len() + 16u64 + llms_links_bytes(sec.links.view_of())
+        i = i + 1u64
+    }
+    cap
+}
+
+/// Renders a machine-readable `llms.txt` summary with block-safe overview, named H2 sections, and `## Optional` links.
+pub fn render_llms_txt(cfg: LlmsTxtConfig) -> str {
+    let out = std.bytes.Bytes.with_capacity(llms_output_cap(cfg))
+    out.push_str("# ")
+    let name_raw: [u8] = cfg.project_name
+    push_stripped_ctrl_range(mut out, name_raw, 0u64, name_raw.len())
+    out.push_byte(10u8)
+    push_llms_prefixed_ctrl(mut out, "\n> ", cfg.tagline, true)
+    push_llms_overview(mut out, cfg.overview)
+    let _ = push_llms_section_links(mut out, "Docs", false, cfg.links.view_of(), false)
+    let has_opt = false
+    let i: u64 = 0u64
+    while i < cfg.sections.len() {
+        let sec = cfg.sections[i]
+        if sec.optional {
+            has_opt = true
+        } else {
+            let _ = push_llms_section_links(mut out, sec.name, true, sec.links.view_of(), false)
+        }
+        i = i + 1u64
+    }
+    if has_opt {
+        let opt_hdr = false
+        let j: u64 = 0u64
+        while j < cfg.sections.len() {
+            let sec = cfg.sections[j]
+            if sec.optional {
+                opt_hdr = push_llms_section_links(mut out, "Optional", false, sec.links.view_of(), opt_hdr)
+            }
+            j = j + 1u64
+        }
+    }
+    bytes_to_str(move out)
+}

@@ -1,0 +1,153 @@
+namespace bloodui.registry_parity
+
+// Shared hostile-input corpus for the registry <-> packages parity tests.
+// Every parity test feeds the same strings to the registry copy (generated
+// into this namespace by scripts/sync-registry-parity.sh) and to the
+// bloodui.core / bloodui.themes / bloodui.site library copy.
+
+priv fn str_of_bytes(bs: [u8]) -> str {
+    let out = std.bytes.Bytes.with_capacity(bs.len())
+    out.push_bytes(bs)
+    try { std.bytes.Bytes.into_str(move out)? } catch { _ => "" }
+}
+
+priv fn repeat_str(unit: str, times: u64) -> str {
+    let out = std.bytes.Bytes.with_capacity(unit.len() * times)
+    let i: u64 = 0u64
+    while i < times {
+        out.push_str(unit)
+        i = i + 1u64
+    }
+    try { std.bytes.Bytes.into_str(move out)? } catch { _ => "" }
+}
+
+/// Text and attribute payloads: markup, quotes, entities, control bytes, NUL, bidi, emoji, long.
+priv fn hostile_texts() -> Vec<str> {
+    let nul = str_of_bytes(b"a\x00b")
+    let ctrl = str_of_bytes(b"\x01\x08\x0b\x0c\x1b[31m\x1f\x7f end")
+    let crlf = str_of_bytes(b"line1\r\nline2\nSet-Cookie: x=1")
+    let bidi = str_of_bytes(b"user\xe2\x80\xaegnp.exe")
+    let seps = str_of_bytes(b"a\xe2\x80\xa8b\xe2\x80\xa9c")
+    [
+        "",
+        "plain text",
+        "<script>alert(1)</script>",
+        "</script><script>alert(document.cookie)</script>",
+        "\"onmouseover=\"alert(1)",
+        "' onfocus='alert(1)' autofocus='",
+        "`backtick` $${x}",
+        "Tom & Jerry &amp; &#60; &lt;",
+        "<img src=x onerror=alert(1)>",
+        "--> <!-- ]]> <![CDATA[",
+        "**bold** `code` [link](javascript:alert(1))",
+        "Ünïcödé — 日本語 🩸💥👩‍👩‍👧",
+        nul,
+        ctrl,
+        crlf,
+        bidi,
+        seps,
+        repeat_str("<a href=\"x\">'&`</a> ", 600u64),
+    ]
+}
+
+/// URL payloads: allowed schemes, every blocked scheme in mixed case, obfuscation, and smuggling.
+priv fn hostile_urls() -> Vec<str> {
+    let ctrl_js = str_of_bytes(b"java\x00script:alert(1)")
+    let tab_js = str_of_bytes(b"java\tscript:alert(1)")
+    let nl_js = str_of_bytes(b"java\nscript:alert(1)")
+    let lead_ctrl = str_of_bytes(b"\x01\x02javascript:alert(1)")
+    let bidi = str_of_bytes(b"https://ok.example/\xe2\x80\xae/a")
+    [
+        "",
+        "   ",
+        "https://example.com/a?x=1&y=<b>",
+        "HTTPS://EXAMPLE.COM/\"onmouseover=alert(1)",
+        "http://example.com",
+        "mailto:hi@example.com",
+        "/pricing",
+        "/docs/a b?c=\"d\"",
+        "#top",
+        "docs/start.html",
+        "?q=1",
+        "javascript:alert(1)",
+        "JaVaScRiPt:alert(1)",
+        "  \t javascript:alert(1)",
+        "data:text/html,<script>alert(1)</script>",
+        "DATA:image/svg+xml;base64,PHN2Zz4=",
+        "vbscript:msgbox(1)",
+        "VbScRiPt:msgbox(1)",
+        "file:///etc/passwd",
+        "&#106;avascript:alert(1)",
+        "jav&#x09;ascript:alert(1)",
+        "//evil.example",
+        "\\\\evil.example",
+        "\\evil.example",
+        "/\\evil.example",
+        ctrl_js,
+        tab_js,
+        nl_js,
+        lead_ctrl,
+        bidi,
+        repeat_str("https://a.example/", 300u64),
+    ]
+}
+
+/// ID payloads: valid, empty, hostile-only, mixed and long.
+priv fn hostile_ids() -> Vec<str> {
+    let nul = str_of_bytes(b"id\x00x")
+    [
+        "",
+        "my_field-1",
+        "bad id!<script>",
+        "!!!",
+        "\"><svg onload=alert(1)>",
+        "Ünïcödé-id",
+        "🩸",
+        nul,
+        repeat_str("ab-_", 400u64),
+    ]
+}
+
+/// Pairs every hostile text payload with a cycling hostile ID payload.
+priv fn hostile_text_id_pairs() -> Vec<(str, str)> {
+    let texts = hostile_texts()
+    let ids = hostile_ids()
+    let out: Vec<(str, str)> = []
+    let i: u64 = 0u64
+    while i < texts.len() {
+        out.push((texts[i].clone(), ids[i % ids.len()].clone()))
+        i = i + 1u64
+    }
+    out
+}
+
+priv fn ascii_lower_str(s: str) -> str {
+    let raw: [u8] = s
+    let out = std.bytes.Bytes.with_capacity(raw.len())
+    let i: u64 = 0u64
+    while i < raw.len() {
+        let b = raw[i]
+        out.push_byte(if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b })
+        i = i + 1u64
+    }
+    try { std.bytes.Bytes.into_str(move out)? } catch { _ => "" }
+}
+
+/// The safety property every rendered HTML fragment must hold for hostile input:
+/// no raw tags from input, no quote breakout into a new attribute, and no
+/// attribute value that starts with an executable URL scheme.
+priv fn assert_html_safe(html: str) {
+    let lo = ascii_lower_str(html)
+    assert !lo.contains("<script")
+    assert !lo.contains("<img src=x")
+    assert !lo.contains("<svg onload")
+    assert !lo.contains("\"onmouseover=")
+    assert !lo.contains("' onfocus='")
+    assert !lo.contains("=\"javascript:")
+    assert !lo.contains("=\"vbscript:")
+    assert !lo.contains("=\"data:")
+    assert !lo.contains("=\"file:")
+    assert !lo.contains("=\"//evil")
+    assert !lo.contains("=\"\\")
+    assert !lo.contains("=\"/\\")
+}

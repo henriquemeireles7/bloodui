@@ -1,0 +1,60 @@
+namespace {{NAMESPACE}}
+
+/// Single option entry inside `SelectProps`.
+@derive(Eq, Show)
+pub struct SelectOption {
+    pub value: str
+    pub label: str
+    pub disabled: bool = false
+}
+
+/// Configuration properties for `render_select`.
+@derive(Eq, Show)
+pub struct SelectProps {
+    pub id: str = ""
+    pub name: str = ""
+    pub label: str = ""
+    pub selected: str = ""
+    pub options: Vec<SelectOption> = []
+    pub hint: str = ""
+    pub error: str = ""
+    pub required: bool = false
+}
+
+priv fn sel_push_option(mut out: std.bytes.Bytes, opt: SelectOption, selected: str) {
+    out.push_str("<option value=\"")
+    out.push_str(escape_attr(opt.value))
+    out.push_str("\"")
+    if opt.value == selected {
+        out.push_str(" selected")
+    }
+    if opt.disabled {
+        out.push_str(" disabled")
+    }
+    out.push_str(">")
+    out.push_str(escape_html(opt.label))
+    out.push_str("</option>")
+}
+
+/// Renders an accessible `<select>` form field with escaped options, selected/disabled flags, and error/hint wiring.
+pub fn render_select(props: SelectProps) -> str {
+    let sid = sanitize_id(props.id)
+    let fname = bui_field_name_attr(props.name, sid)
+    let out = std.bytes.Bytes.with_capacity(256u64 + props.options.len() * 48u64)
+    bui_push_field_open(mut out, sid, props.label)
+    out.push_str("<select id=\"")
+    out.push_str(sid)
+    out.push_str("\" name=\"")
+    out.push_str(fname)
+    out.push_str("\" class=\"bui-input bui-select\"")
+    bui_push_validation_attrs(mut out, sid, props.hint, props.error, props.required)
+    out.push_str(">")
+    let i: u64 = 0u64
+    while i < props.options.len() {
+        sel_push_option(mut out, props.options[i], props.selected)
+        i = i + 1u64
+    }
+    out.push_str("</select>")
+    bui_push_field_feedback(mut out, sid, props.hint, props.error)
+    bui_bytes_to_str(move out)
+}

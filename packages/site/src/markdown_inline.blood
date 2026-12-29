@@ -1,0 +1,355 @@
+namespace bloodui.site
+
+priv const MAX_INLINE_DEPTH: u64 = 2u64
+
+@derive(Copy)
+priv struct InlineCtx {
+    depth: u64,
+    allow_strong: bool,
+    allow_em: bool,
+}
+
+priv fn root_inline_ctx() -> InlineCtx {
+    InlineCtx { depth: 0u64, allow_strong: true, allow_em: true }
+}
+
+priv enum ParenCache {
+    Unscanned
+    Single(u64, u64)
+    Sparse(Map<u64, u64>)
+}
+
+priv struct InlineScanState {
+    no_tick: bool,
+    no_rbracket: bool,
+    no_rparen: bool,
+    no_dstar: bool,
+    no_star: bool,
+    next_rbracket: u64,
+    paren_cache: ParenCache,
+}
+
+priv fn new_inline_scan_state() -> InlineScanState {
+    InlineScanState {
+        no_tick: false,
+        no_rbracket: false,
+        no_rparen: false,
+        no_dstar: false,
+        no_star: false,
+        next_rbracket: 0u64,
+        paren_cache: .Unscanned,
+    }
+}
+
+@inline(always)
+priv fn find_byte_from(raw: [u8], from: u64, target: u8) -> Option<u64> {
+    let n = raw.len()
+    if from >= n {
+        return .None
+    }
+    let idx = std.bytes.find_byte(raw, from, n, target)
+    if idx < n { .Some(idx) } else { .None }
+}
+
+priv fn find_double_star(raw: [u8], from: u64) -> Option<u64> {
+    let n = raw.len()
+    let i = from
+    while i + 1u64 < n {
+        let hit = std.bytes.find_byte(raw, i, n, 42u8)
+        if hit + 1u64 >= n {
+            return .None
+        }
+        if raw[hit + 1u64] == 42u8 {
+            return .Some(hit)
+        }
+        i = hit + 2u64
+    }
+    .None
+}
+
+@inline(always)
+priv fn is_inline_special(b: u8) -> bool {
+    if b > 96u8 {
+        return false
+    }
+    b == 96u8
+        || b == 91u8
+        || b == 42u8
+        || b == 38u8
+        || b == 60u8
+        || b == 62u8
+        || b == 34u8
+        || b == 39u8
+}
+
+priv fn try_inline_code(
+    text: str,
+    raw: [u8],
+    pos: u64,
+    mut st: InlineScanState,
+    mut out: std.bytes.Bytes,
+) -> Option<u64> {
+    if raw[pos] != 96u8 || st.no_tick {
+        return .None
+    }
+    match find_byte_from(raw, pos + 1u64, 96u8) {
+        .None => {
+            st.no_tick = true
+            .None
+        }
+        .Some(end) => {
+            out.push_str("<code>")
+            bloodui.core.push_escaped_html(mut out, text[(pos + 1u64)..end])
+            out.push_str("</code>")
+            .Some(end + 1u64)
+        }
+    }
+}
+
+priv fn find_link_rbracket(raw: [u8], from: u64, mut st: InlineScanState) -> Option<u64> {
+    if st.no_rbracket {
+        return .None
+    }
+    if st.next_rbracket >= from {
+        return .Some(st.next_rbracket)
+    }
+    match find_byte_from(raw, from, 93u8) {
+        .None => {
+            st.no_rbracket = true
+            .None
+        }
+        .Some(idx) => {
+            st.next_rbracket = idx
+            .Some(idx)
+        }
+    }
+}
+
+/// Lazily builds an O(N) sparse matching-paren map on the first unclosed `(` with multiple later `)` bytes,
+/// so adversarial repeated `[a](` followed by `)` stays strictly O(N) without dense array allocations.
+priv fn build_paren_match(raw: [u8], base: u64, mut st: InlineScanState) {
+    let matches: Map<u64, u64> = Map.new()
+    let stack: Vec<u64> = []
+    let i = base
+    while i < raw.len() {
+        let b = raw[i]
+        if b == 40u8 {
+            stack.push(i)
+        } else if b == 41u8 {
+            try {
+                let open = stack.pop()?
+                matches.insert(open, i)
+            } catch { _ => {} }
+        }
+        i = i + 1u64
+    }
+    st.paren_cache = .Sparse(move matches)
+}
+
+priv fn lookup_cached_rparen(from: u64, st: InlineScanState) -> Option<u64> {
+    if from == 0u64 {
+        return .None
+    }
+    let open = from - 1u64
+    match st.paren_cache {
+        .Unscanned => .None
+        .Single(s_open, s_close) => if open == s_open { .Some(s_close) } else { .None }
+        .Sparse(m) => try { .Some(m.get(open)?) } catch { _ => .None }
+    }
+}
+
+priv fn record_unclosed_rparen(
+    raw: [u8],
+    from: u64,
+    rparen_count: u64,
+    single_open: u64,
+    single_close: u64,
+    mut st: InlineScanState,
+) {
+    if rparen_count == 0u64 {
+        st.no_rparen = true
+    } else if rparen_count == 1u64 {
+        st.paren_cache = .Single(single_open, single_close)
+    } else if from > 0u64 {
+        build_paren_match(raw, from - 1u64, mut st)
+    }
+}
+
+priv fn find_link_rparen(raw: [u8], from: u64, mut st: InlineScanState) -> Option<u64> {
+    if st.no_rparen {
+        return .None
+    }
+    if !(st.paren_cache is .Unscanned) {
+        return lookup_cached_rparen(from, st)
+    }
+    let depth: u64 = 1u64
+    let rparen_count: u64 = 0u64
+    let last_lparen = if from > 0u64 { from - 1u64 } else { 0u64 }
+    let single_open: u64 = 0u64
+    let single_close: u64 = 0u64
+    let i = from
+    while i < raw.len() {
+        let b = raw[i]
+        if b == 40u8 {
+            depth = depth + 1u64
+            last_lparen = i
+        } else if b == 41u8 {
+            rparen_count = rparen_count + 1u64
+            if rparen_count == 1u64 {
+                single_open = last_lparen
+                single_close = i
+            }
+            depth = depth - 1u64
+            if depth == 0u64 {
+                return .Some(i)
+            }
+        }
+        i = i + 1u64
+    }
+    record_unclosed_rparen(raw, from, rparen_count, single_open, single_close, mut st)
+    .None
+}
+
+priv fn try_inline_link(
+    text: str,
+    raw: [u8],
+    pos: u64,
+    mut st: InlineScanState,
+    mut out: std.bytes.Bytes,
+) -> Option<u64> {
+    if raw[pos] != 91u8 || st.no_rbracket || st.no_rparen {
+        return .None
+    }
+    let close_bracket = match find_link_rbracket(raw, pos + 1u64, mut st) {
+        .Some(idx) => idx
+        .None => return .None
+    }
+    if close_bracket + 1u64 >= raw.len() || raw[close_bracket + 1u64] != 40u8 {
+        return .None
+    }
+    let close_paren = match find_link_rparen(raw, close_bracket + 2u64, mut st) {
+        .Some(idx) => idx
+        .None => return .None
+    }
+    let safe_url = bloodui.core.sanitize_url(text[(close_bracket + 2u64)..close_paren])
+    out.push_str("<a href=\"")
+    bloodui.core.push_escaped_attr(mut out, safe_url)
+    out.push_str("\">")
+    bloodui.core.push_escaped_html(mut out, text[(pos + 1u64)..close_bracket])
+    out.push_str("</a>")
+    .Some(close_paren + 1u64)
+}
+
+priv fn try_inline_strong(
+    text: str,
+    raw: [u8],
+    pos: u64,
+    ctx: InlineCtx,
+    mut st: InlineScanState,
+    mut out: std.bytes.Bytes,
+) -> Option<u64> {
+    if !ctx.allow_strong || ctx.depth >= MAX_INLINE_DEPTH || st.no_dstar || pos + 2u64 >= raw.len() || raw[pos] != 42u8 || raw[pos + 1u64] != 42u8 {
+        return .None
+    }
+    match find_double_star(raw, pos + 2u64) {
+        .None => {
+            st.no_dstar = true
+            .None
+        }
+        .Some(end) => {
+            if end == pos + 2u64 {
+                return .None
+            }
+            out.push_str("<strong>")
+            let next_ctx = InlineCtx { depth: ctx.depth + 1u64, allow_strong: false, allow_em: ctx.allow_em }
+            push_inline_ctx(mut out, text[(pos + 2u64)..end], next_ctx)
+            out.push_str("</strong>")
+            .Some(end + 2u64)
+        }
+    }
+}
+
+priv fn try_inline_em(
+    text: str,
+    raw: [u8],
+    pos: u64,
+    ctx: InlineCtx,
+    mut st: InlineScanState,
+    mut out: std.bytes.Bytes,
+) -> Option<u64> {
+    if !ctx.allow_em || ctx.depth >= MAX_INLINE_DEPTH || st.no_star || raw[pos] != 42u8 {
+        return .None
+    }
+    match find_byte_from(raw, pos + 1u64, 42u8) {
+        .None => {
+            st.no_star = true
+            .None
+        }
+        .Some(end) => {
+            if end == pos + 1u64 {
+                return .None
+            }
+            out.push_str("<em>")
+            let next_ctx = InlineCtx { depth: ctx.depth + 1u64, allow_strong: ctx.allow_strong, allow_em: false }
+            push_inline_ctx(mut out, text[(pos + 1u64)..end], next_ctx)
+            out.push_str("</em>")
+            .Some(end + 1u64)
+        }
+    }
+}
+
+priv fn step_inline(
+    text: str,
+    raw: [u8],
+    pos: u64,
+    ctx: InlineCtx,
+    mut st: InlineScanState,
+    mut out: std.bytes.Bytes,
+) -> u64 {
+    let b = raw[pos]
+    if b == 96u8 {
+        match try_inline_code(text, raw, pos, mut st, mut out) {
+            .Some(next) => return next
+            .None => {}
+        }
+    } else if b == 91u8 {
+        match try_inline_link(text, raw, pos, mut st, mut out) {
+            .Some(next) => return next
+            .None => {}
+        }
+    } else if b == 42u8 {
+        match try_inline_strong(text, raw, pos, ctx, mut st, mut out) {
+            .Some(next) => return next
+            .None => {}
+        }
+        match try_inline_em(text, raw, pos, ctx, mut st, mut out) {
+            .Some(next) => return next
+            .None => {}
+        }
+    }
+    bloodui.core.push_escaped_html_byte(mut out, b)
+    pos + 1u64
+}
+
+priv fn push_inline_ctx(mut out: std.bytes.Bytes, text: str, ctx: InlineCtx) {
+    let raw: [u8] = text
+    let n = raw.len()
+    let st = new_inline_scan_state()
+    let pos: u64 = 0u64
+    while pos < n {
+        let run_start = pos
+        while pos < n && !is_inline_special(raw[pos]) {
+            pos = pos + 1u64
+        }
+        if pos > run_start {
+            out.push_bytes(raw[run_start..pos])
+        }
+        if pos < n {
+            pos = step_inline(text, raw, pos, ctx, mut st, mut out)
+        }
+    }
+}
+
+priv fn push_inline_into(mut out: std.bytes.Bytes, text: str) {
+    push_inline_ctx(mut out, text, root_inline_ctx())
+}

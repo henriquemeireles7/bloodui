@@ -1,0 +1,202 @@
+namespace bloodui.wasm
+
+priv fn buf_to_str(buf: [u8], len: i32) -> str {
+    if len <= 0i32 {
+        return ""
+    }
+    let n = len.to_u64()
+    let out = std.bytes.Bytes.with_capacity(n)
+    out.push_bytes(buf[0u64..n])
+    try { std.bytes.Bytes.into_str(move out)? } catch { _ => "" }
+}
+
+priv fn make_buf(n: u64) -> Vec<u8> {
+    let v: Vec<u8> = []
+    let i: u64 = 0u64
+    while i < n {
+        v.push(0u8)
+        i = i + 1u64
+    }
+    v
+}
+
+priv fn check_ratio_parity(fg_rgb: u32, fg_hex: str, bg_rgb: u32, bg_hex: str) {
+    let got = arena_contrast_ratio_x100(fg_rgb, bg_rgb)
+    let expected_f = try { bloodui.themes.contrast_ratio(fg_hex, bg_hex)? } catch { _ => -1.0 }
+    let expected = (expected_f * 100.0 + 0.5).to_i32()
+    assert got == expected
+}
+
+test "abi version, WCAG contrast parity, tiers, and ink picker" {
+    assert arena_abi_version() == 1i32
+    assert arena_contrast_ratio_x100(0x000000u32, 0xFFFFFFu32) == 2100i32
+    assert arena_contrast_ratio_x100(0xFFFFFFu32, 0x000000u32) == 2100i32
+    assert arena_contrast_ratio_x100(0x123456u32, 0x123456u32) == 100i32
+
+    check_ratio_parity(0x000000u32, "#000000", 0xFFFFFFu32, "#FFFFFF")
+    check_ratio_parity(0x888888u32, "#888888", 0xFFFFFFu32, "#FFFFFF")
+    check_ratio_parity(0x1D4ED8u32, "#1D4ED8", 0xFFFFFFu32, "#FFFFFF")
+    check_ratio_parity(0x171923u32, "#171923", 0xFAF8F4u32, "#FAF8F4")
+    check_ratio_parity(0x0B0C10u32, "#0B0C10", 0xF59E0Bu32, "#F59E0B")
+    check_ratio_parity(0x1F5E48u32, "#1F5E48", 0xFFFFFFu32, "#FFFFFF")
+    check_ratio_parity(0x60A5FAu32, "#60A5FA", 0x091224u32, "#091224")
+
+    assert arena_wcag_level(0x000000u32, 0xFFFFFFu32) == 3i32
+    assert arena_wcag_level(0x1D4ED8u32, 0xFFFFFFu32) == 2i32
+    assert arena_wcag_level(0x888888u32, 0xFFFFFFu32) == 1i32
+    assert arena_wcag_level(0xCCCCCCu32, 0xFFFFFFu32) == 0i32
+
+    assert arena_pick_ink_rgb(0x1D4ED8u32) == 0x00FFFFFFu32
+    assert arena_pick_ink_rgb(0x000000u32) == 0x00FFFFFFu32
+    assert arena_pick_ink_rgb(0xFFFFFFu32) == 0x00111318u32
+    assert arena_pick_ink_rgb(0xF59E0Bu32) == 0x00111318u32
+    assert arena_pick_ink_rgb(0xFAF8F4u32) == 0x00111318u32
+}
+
+test "escape_html, sanitize_url, and sanitize_id zero-alloc + overflow bounds" {
+    let buf = make_buf(256u64)
+
+    let n1 = arena_escape_html("<script>alert(\"x\" & 'y' `z`)</script>", mut buf)
+    assert n1 > 0i32
+    assert buf_to_str(buf, n1) == "&lt;script&gt;alert(&quot;x&quot; &amp; &#39;y&#39; &#96;z&#96;)&lt;/script&gt;"
+
+    let tight = make_buf(3u64)
+    assert arena_escape_html("<", mut tight) == -1i32
+    let exact = make_buf(4u64)
+    assert arena_escape_html("<", mut exact) == 4i32
+    assert buf_to_str(exact, 4i32) == "&lt;"
+
+    let u1 = arena_sanitize_url("  https://example.com/a?x=1  ", mut buf)
+    assert buf_to_str(buf, u1) == "https://example.com/a?x=1"
+    let u2 = arena_sanitize_url("http://example.com", mut buf)
+    assert buf_to_str(buf, u2) == "http://example.com"
+    let u3 = arena_sanitize_url("mailto:hi@example.com", mut buf)
+    assert buf_to_str(buf, u3) == "mailto:hi@example.com"
+    let u4 = arena_sanitize_url("/pricing", mut buf)
+    assert buf_to_str(buf, u4) == "/pricing"
+    let u5 = arena_sanitize_url("#section", mut buf)
+    assert buf_to_str(buf, u5) == "#section"
+    let u6 = arena_sanitize_url("docs/start.html", mut buf)
+    assert buf_to_str(buf, u6) == "docs/start.html"
+
+    let b1 = arena_sanitize_url("javascript:alert(1)", mut buf)
+    assert buf_to_str(buf, b1) == "#"
+    let b2 = arena_sanitize_url("  JaVaScRiPt:alert(1)", mut buf)
+    assert buf_to_str(buf, b2) == "#"
+    let b3 = arena_sanitize_url("data:text/html,<script>", mut buf)
+    assert buf_to_str(buf, b3) == "#"
+    let b4 = arena_sanitize_url("vbscript:msgbox(1)", mut buf)
+    assert buf_to_str(buf, b4) == "#"
+    let b5 = arena_sanitize_url("//evil.com/x", mut buf)
+    assert buf_to_str(buf, b5) == "#"
+    let b6 = arena_sanitize_url("https://a.com\nbad", mut buf)
+    assert buf_to_str(buf, b6) == "#"
+    let b7 = arena_sanitize_url("   ", mut buf)
+    assert buf_to_str(buf, b7) == "#"
+    let zero_buf = make_buf(0u64)
+    assert arena_sanitize_url("javascript:alert(1)", mut zero_buf) == -1i32
+
+    let id1 = arena_sanitize_id("my_field-1", mut buf)
+    assert buf_to_str(buf, id1) == "my_field-1"
+    let id2 = arena_sanitize_id("bad id!<script>", mut buf)
+    assert buf_to_str(buf, id2) == "badidscript"
+    let id3 = arena_sanitize_id("!!!", mut buf)
+    assert buf_to_str(buf, id3) == "bui-id"
+    let id4 = arena_sanitize_id("", mut buf)
+    assert buf_to_str(buf, id4) == "bui-id"
+    let id_tight = make_buf(5u64)
+    assert arena_sanitize_id("", mut id_tight) == -1i32
+}
+
+test "render button, badge, alert, card, and popover + overflow" {
+    let buf = make_buf(1024u64)
+
+    let bn = arena_render_button("pub! 1", "Save <now>", 3i32, 1i32, 1i32, mut buf)
+    assert bn > 0i32
+    let btn = buf_to_str(buf, bn)
+    assert btn == "<button type=\"button\" id=\"pub1\" class=\"bui-btn bui-btn--danger\" aria-disabled=\"true\" data-bui-busy-lock=\"true\">Save &lt;now&gt;</button>"
+
+    let bgn = arena_render_badge("<OK>", 2i32, mut buf)
+    assert buf_to_str(buf, bgn) == "<span class=\"bui-badge\" data-tone=\"success\">&lt;OK&gt;</span>"
+
+    let an1 = arena_render_alert("Note", "Saved & synced", 0i32, mut buf)
+    assert buf_to_str(buf, an1) == "<div class=\"bui-alert\" role=\"status\" data-tone=\"info\"><strong class=\"bui-alert-title\">Note</strong><p>Saved &amp; synced</p></div>"
+
+    let an2 = arena_render_alert("Danger!", "<script>", 3i32, mut buf)
+    assert buf_to_str(buf, an2) == "<div class=\"bui-alert\" role=\"alert\" data-tone=\"danger\"><strong class=\"bui-alert-title\">Danger!</strong><p>&lt;script&gt;</p></div>"
+
+    let cn = arena_render_card("Card <b>", "Body <img onerror=1>", 1i32, mut buf)
+    assert buf_to_str(buf, cn) == "<section class=\"bui-card\" data-tone=\"accent\"><h3 class=\"bui-card-title\">Card &lt;b&gt;</h3><div class=\"bui-card-body\"><p>Body &lt;img onerror=1&gt;</p></div></section>"
+
+    let pn = arena_render_popover("help 1", "Info", "Details <x>", "Body & more", 3i32, 0i32, mut buf)
+    assert pn > 0i32
+    let pop = buf_to_str(buf, pn)
+    assert pop.contains("data-bui-popover data-placement=\"top-start\"")
+    assert pop.contains("id=\"help1-trigger\" aria-haspopup=\"dialog\" aria-expanded=\"false\" aria-controls=\"help1-panel\"")
+    assert pop.contains("id=\"help1-panel\" class=\"bui-popover-panel\" role=\"dialog\" aria-modal=\"false\" aria-labelledby=\"help1-title\"")
+    assert pop.contains(" hidden>")
+    assert pop.contains("Details &lt;x&gt;")
+    assert pop.contains("Body &amp; more")
+
+    let pn_open = arena_render_popover("p2", "Open", "", "No title", 9i32, 1i32, mut buf)
+    assert pn_open > 0i32
+    let pop2 = buf_to_str(buf, pn_open)
+    assert pop2.contains("aria-expanded=\"true\"")
+    assert pop2.contains("aria-label=\"Open\"")
+    assert pop2.contains("data-placement=\"left-center\"")
+    assert !pop2.contains(" hidden>")
+
+    let small = make_buf(24u64)
+    assert arena_render_button("a", "b", 0i32, 0i32, 0i32, mut small) == -1i32
+    assert arena_render_badge("label", 0i32, mut small) == -1i32
+    assert arena_render_alert("t", "m", 0i32, mut small) == -1i32
+    assert arena_render_card("h", "b", 0i32, mut small) == -1i32
+    assert arena_render_popover("p", "t", "h", "b", 0i32, 0i32, mut small) == -1i32
+}
+
+priv fn assert_preset_mode_parity(preset_id: i32, pid: bloodui.themes.ThemePresetId, mode: i32) {
+    let buf = make_buf(2048u64)
+    let n = arena_render_theme_vars(preset_id, mode, mut buf)
+    assert n > 0i32
+    let css = buf_to_str(buf, n)
+    let tokens = bloodui.themes.preset_tokens(pid)
+    let pal = if mode != 0i32 { tokens.dark } else { tokens.light }
+    let expected_pal = bloodui.themes.emit_palette_vars(pal)
+    assert css.contains(expected_pal)
+    assert css.contains("--bui-font-display: ${tokens.font_display};")
+    assert css.contains("--bui-radius-md: ${tokens.radius_md};")
+    assert css.contains("--bui-shadow-md: ${tokens.shadow_md};")
+}
+
+test "render_theme_vars parity across all 3 presets x 2 modes + overflow" {
+    assert_preset_mode_parity(0i32, .Paper, 0i32)
+    assert_preset_mode_parity(0i32, .Paper, 1i32)
+    assert_preset_mode_parity(1i32, .Obsidian, 0i32)
+    assert_preset_mode_parity(1i32, .Obsidian, 1i32)
+    assert_preset_mode_parity(2i32, .Forest, 0i32)
+    assert_preset_mode_parity(2i32, .Forest, 1i32)
+
+    let tiny = make_buf(64u64)
+    assert arena_render_theme_vars(0i32, 0i32, mut tiny) == -1i32
+}
+
+test "ten-rounds hardening: arena_sanitize_url blocks backslashes, trims ASCII whitespace, and guards extreme enum ints" {
+    let buf = make_buf(512u64)
+    let n1 = arena_sanitize_url(std.bytes.of_str("\\evil.com"), mut buf)
+    assert buf_to_str(buf, n1) == "#"
+    let n2 = arena_sanitize_url(std.bytes.of_str("\\\\evil.com/x"), mut buf)
+    assert buf_to_str(buf, n2) == "#"
+    let n3 = arena_sanitize_url(std.bytes.of_str("\thttps://example.com\n"), mut buf)
+    assert buf_to_str(buf, n3) == "https://example.com"
+    let n4 = arena_sanitize_url(std.bytes.of_str("\tJaVaScRiPt:alert(1)"), mut buf)
+    assert buf_to_str(buf, n4) == "#"
+
+    let n5 = arena_render_button(std.bytes.of_str("b"), std.bytes.of_str("Go"), -999i32, 0i32, 0i32, mut buf)
+    assert n5 > 0i32 && buf_to_str(buf, n5).contains("bui-btn--primary")
+    let pop_buf = make_buf(2048u64)
+    let n6 = arena_render_popover(std.bytes.of_str("p"), std.bytes.of_str("T"), std.bytes.of_str(""), std.bytes.of_str("B"), 99999i32, 1i32, mut pop_buf)
+    assert n6 > 0i32 && buf_to_str(pop_buf, n6).contains("data-placement=\"bottom-start\"")
+    let css_buf = make_buf(2048u64)
+    let n7 = arena_render_theme_vars(-5i32, -1i32, mut css_buf)
+    assert n7 > 0i32 && buf_to_str(css_buf, n7).contains("--bui-bg:")
+}

@@ -1,0 +1,102 @@
+namespace bloodui.site
+
+test "markdown: balanced parens fix stray ) on unsafe links and preserve Wikipedia URLs" {
+    assert render_markdown("[x](javascript:alert(1))") == "<p><a href=\"#\">x</a></p>\n"
+    assert render_markdown("[x](JaVaScRiPt:alert(1))") == "<p><a href=\"#\">x</a></p>\n"
+    assert render_markdown("[x](vbscript:msgbox(1))") == "<p><a href=\"#\">x</a></p>\n"
+    assert render_markdown("[Blood](https://en.wikipedia.org/wiki/Blood_(language))") == "<p><a href=\"https://en.wikipedia.org/wiki/Blood_(language)\">Blood</a></p>\n"
+    assert render_markdown("[nested](https://example.com/a(b(c)))") == "<p><a href=\"https://example.com/a(b(c))\">nested</a></p>\n"
+    assert render_markdown("[sp](https://e.com/a b)") == "<p><a href=\"#\">sp</a></p>\n"
+    assert render_markdown("[a](([b](https://ok.com)") == "<p>[a]((<a href=\"https://ok.com\">b</a></p>\n"
+    assert render_markdown("[a]((x) [b](https://ok.com)") == "<p>[a]((x) <a href=\"https://ok.com\">b</a></p>\n"
+}
+
+test "markdown: nested inline code and links inside strong and em" {
+    assert render_markdown("- **Layer 0 (`clot`)**: x") == "<ul>\n<li><strong>Layer 0 (<code>clot</code>)</strong>: x</li>\n</ul>\n"
+    assert render_markdown("**[docs](https://example.com)**") == "<p><strong><a href=\"https://example.com\">docs</a></strong></p>\n"
+    assert render_markdown("*see `code`*") == "<p><em>see <code>code</code></em></p>\n"
+    assert render_markdown("*read [guide](https://example.com/g) and `run`*") == "<p><em>read <a href=\"https://example.com/g\">guide</a> and <code>run</code></em></p>\n"
+    assert render_markdown("**bold *and em* with `c`**") == "<p><strong>bold <em>and em</em> with <code>c</code></strong></p>\n"
+    assert render_markdown("**bad [x](javascript:alert(1)) and `<script>`**") == "<p><strong>bad <a href=\"#\">x</a> and <code>&lt;script&gt;</code></strong></p>\n"
+    let toc = extract_toc("## **Layer 0 (`clot`)**\n\n### **[Docs](https://example.com)**")
+    assert toc.len() == 2u64
+    assert toc[0u64] == TocEntry { level: 2u64, text: "Layer 0 (clot)", id: "layer-0-clot" }
+    assert toc[1u64] == TocEntry { level: 3u64, text: "Docs", id: "docs" }
+}
+
+test "markdown: admonitions NOTE/TIP/WARNING/DANGER and unknown fallback" {
+    let note = render_markdown("> [!NOTE]\n> Helpful **details** with `clot`.")
+    assert note == "<div class=\"bui-alert bui-alert--info\" data-tone=\"info\" role=\"note\"><p class=\"bui-alert-title\">Note</p><p>Helpful <strong>details</strong> with <code>clot</code>.</p></div>\n"
+
+    let tip = render_markdown("> [!tip]\n> Use [docs](https://example.com).")
+    assert tip == "<div class=\"bui-alert bui-alert--success\" data-tone=\"success\" role=\"note\"><p class=\"bui-alert-title\">Tip</p><p>Use <a href=\"https://example.com\">docs</a>.</p></div>\n"
+
+    let warn = render_markdown("> [!WARNING]\n> First para.\n>\n> Second para with <script>alert(1)</script>.")
+    assert warn == "<div class=\"bui-alert bui-alert--warning\" data-tone=\"warning\" role=\"alert\"><p class=\"bui-alert-title\">Warning</p><p>First para.</p><p>Second para with &lt;script&gt;alert(1)&lt;/script&gt;.</p></div>\n"
+
+    let danger = render_markdown("> [!DANGER]\n> [x](javascript:alert(1))")
+    assert danger == "<div class=\"bui-alert bui-alert--danger\" data-tone=\"danger\" role=\"alert\"><p class=\"bui-alert-title\">Danger</p><p><a href=\"#\">x</a></p></div>\n"
+
+    let empty_note = render_markdown("> [!NOTE]")
+    assert empty_note == "<div class=\"bui-alert bui-alert--info\" data-tone=\"info\" role=\"note\"><p class=\"bui-alert-title\">Note</p></div>\n"
+
+    let unknown = render_markdown("> [!UNKNOWN]\n> Falls back cleanly.")
+    assert unknown == "<blockquote><p>[!UNKNOWN] Falls back cleanly.</p></blockquote>\n"
+    assert !unknown.contains("bui-alert")
+}
+
+test "markdown: MarkdownOptions plain_code and heading_offset" {
+    let md = "# Top\n\n#### Deep\n\n```blood\nlet x = <1>\n```\n\n```\nplain\n```"
+    let plain = render_markdown_with_options(md, MarkdownOptions { plain_code: true, heading_offset: 1u64 })
+    assert plain.contains("<h2 id=\"top\">Top</h2>\n")
+    assert plain.contains("<h5 id=\"deep\">Deep</h5>\n")
+    assert plain.contains("<pre><code class=\"language-blood\">let x = &lt;1&gt;</code></pre>\n")
+    assert plain.contains("<pre><code>plain</code></pre>\n")
+    assert !plain.contains("bui-code-block")
+    assert !plain.contains("data-bui-copy-code")
+
+    let clamped = render_markdown_with_options("# A\n\n#### B", MarkdownOptions { heading_offset: 5u64 })
+    assert clamped.contains("<h6 id=\"a\">A</h6>\n")
+    assert clamped.contains("<h6 id=\"b\">B</h6>\n")
+
+    let huge_offset = render_markdown_with_options("# C", MarkdownOptions { heading_offset: 1_000_000u64 })
+    assert huge_offset == "<h6 id=\"c\">C</h6>\n"
+}
+
+test "markdown: 128 KiB default cap and UTF-8 boundary-safe truncation" {
+    assert MAX_MARKDOWN_BYTES == 131_072u64
+    assert render_markdown_with_options("hello", MarkdownOptions { max_bytes: 0u64 }) == ""
+    // "a🦊b" is 6 bytes: 'a' (1), '🦊' (4 bytes: 1..5), 'b' (1).
+    assert render_markdown_with_options("a🦊b", MarkdownOptions { max_bytes: 1u64 }) == "<p>a</p>\n"
+    assert render_markdown_with_options("a🦊b", MarkdownOptions { max_bytes: 2u64 }) == "<p>a</p>\n"
+    assert render_markdown_with_options("a🦊b", MarkdownOptions { max_bytes: 3u64 }) == "<p>a</p>\n"
+    assert render_markdown_with_options("a🦊b", MarkdownOptions { max_bytes: 4u64 }) == "<p>a</p>\n"
+    assert render_markdown_with_options("a🦊b", MarkdownOptions { max_bytes: 5u64 }) == "<p>a🦊</p>\n"
+    assert render_markdown_with_options("a🦊b", MarkdownOptions { max_bytes: 6u64 }) == "<p>a🦊b</p>\n"
+
+    // Exceed 128 KiB default cap: tail sentinel after 128 KiB must be truncated.
+    let big = std.bytes.Bytes.with_capacity(140_000u64)
+    let i: u64 = 0u64
+    while i < 2100u64 {
+        big.push_str("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde\n")
+        i = i + 1u64
+    }
+    big.push_str("\n## TAIL_SENTINEL_NEVER_RENDERED\n")
+    let big_str = bytes_to_str(move big)
+    let out = render_markdown(big_str)
+    assert !out.contains("TAIL_SENTINEL_NEVER_RENDERED")
+    assert extract_toc(big_str).len() == 0u64
+}
+
+test "markdown: adversarial unmatched parens, brackets, ticks, and stars stay O(N)" {
+    let buf = std.bytes.Bytes.with_capacity(32_800u64)
+    let i: u64 = 0u64
+    while i < 4096u64 {
+        buf.push_str("[a](*`((")
+        i = i + 1u64
+    }
+    buf.push_str(")")
+    let out = render_markdown(bytes_to_str(move buf))
+    assert !out.contains("<a ")
+    assert out.len() > 0u64
+}

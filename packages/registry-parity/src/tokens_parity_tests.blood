@@ -1,0 +1,122 @@
+namespace bloodui.registry_parity
+
+// registry/themes/tokens.blood vs packages/themes: byte-identical token CSS,
+// sanitizers and preset lookup on hostile CSS values.
+
+priv fn hostile_css() -> Vec<str> {
+    let all: Vec<str> = [
+        "#fff", "#FFFFFF", "#12345", "#ggg", "#ffffff00", "red", "8px", "0 1px 2px rgba(0,0,0,0.2)",
+        "'Inter', system-ui, sans-serif", "red;}body{background:red", "expression(alert(1))", "EXPRESSION(alert(1))",
+        "url(javascript:alert(1))", "URL(x)", "image-set(x)", "src(x)", "@import 'x'", "@CHARSET x", "/* x */", "x */",
+        "javascript:alert(1)", "JaVaScRiPt:x", "data:text/html,x", "vbscript:x", "behavior:url(x)", "-moz-binding:x",
+        "</style><script>alert(1)</script>", "\\3c script", "calc(1px", "calc(1px))", "'unterminated", "\"a\"",
+        "a{b}", "a>b", "a<b",
+    ]
+    for t in hostile_texts() {
+        all.push(t.clone())
+    }
+    all.push(repeat_str("a", 256u64))
+    all.push(repeat_str("a", 257u64))
+    all
+}
+
+priv fn palette_pair(v: str, k: u64) -> (ThemePalette, bloodui.themes.ThemePalette) {
+    let r = palette_for(preset_tokens(.Paper), .Light)
+    let l = bloodui.themes.palette_for(bloodui.themes.preset_tokens(.Paper), .Light)
+    let hex = if k % 2u64 == 0u64 { v.clone() } else { r.accent.clone() }
+    r.bg = v.clone()
+    l.bg = v.clone()
+    r.surface_elevated = v.clone()
+    l.surface_elevated = v.clone()
+    r.text = hex.clone()
+    l.text = hex.clone()
+    r.accent = hex.clone()
+    l.accent = hex.clone()
+    r.accent_ink = v.clone()
+    l.accent_ink = v.clone()
+    r.accent_secondary = v.clone()
+    l.accent_secondary = v.clone()
+    r.success = hex.clone()
+    l.success = hex.clone()
+    r.success_ink = v.clone()
+    l.success_ink = v.clone()
+    r.warning_ink = v.clone()
+    l.warning_ink = v.clone()
+    r.danger = hex.clone()
+    l.danger = hex.clone()
+    r.focus_ring = v.clone()
+    l.focus_ring = v.clone()
+    (r, l)
+}
+
+priv fn assert_css_vars_safe(css: str) {
+    let lower = ascii_lower_str(css)
+    assert !lower.contains("</style")
+    assert !lower.contains("<script")
+    assert !lower.contains("expression(")
+    assert !lower.contains("url(")
+    assert !lower.contains("javascript:")
+    assert !lower.contains("@import")
+    assert !lower.contains("body{")
+}
+
+priv fn check_custom(v: str, k: u64) {
+    assert is_safe_hex_color(v) == bloodui.themes.is_safe_hex_color(v)
+    assert sanitize_css_value(v, "fb") == bloodui.themes.sanitize_css_value(v, "fb")
+    let rn = match preset_by_name(v) { .Some(p) => emit_theme_vars_css(preset_tokens(p)), .None => "" }
+    let ln = match bloodui.themes.preset_by_name(v) { .Some(p) => bloodui.themes.emit_theme_vars_css(bloodui.themes.preset_tokens(p)), .None => "" }
+    assert rn == ln
+    let (r_light, l_light) = palette_pair(v, k)
+    let (r_dark, l_dark) = palette_pair(v, k + 1u64)
+    let rp = emit_palette_vars(r_light)
+    assert rp == bloodui.themes.emit_palette_vars(l_light)
+    assert_css_vars_safe(rp)
+    let rt = ThemeTokens {
+        id: v.clone(), display_name: v.clone(), default_mode: if k % 2u64 == 0u64 { .Dark } else { .Light },
+        font_display: v.clone(), font_body: v.clone(), font_mono: v.clone(), radius_sm: v.clone(), radius_md: v.clone(),
+        radius_lg: v.clone(), shadow_sm: v.clone(), shadow_md: v.clone(), light: r_light, dark: r_dark,
+    }
+    let lt = bloodui.themes.ThemeTokens {
+        id: v.clone(), display_name: v.clone(), default_mode: if k % 2u64 == 0u64 { .Dark } else { .Light },
+        font_display: v.clone(), font_body: v.clone(), font_mono: v.clone(), radius_sm: v.clone(), radius_md: v.clone(),
+        radius_lg: v.clone(), shadow_sm: v.clone(), shadow_md: v.clone(), light: l_light, dark: l_dark,
+    }
+    let rv = emit_theme_vars_css(rt)
+    assert rv == bloodui.themes.emit_theme_vars_css(lt)
+    assert_css_vars_safe(rv)
+}
+
+test "theme token CSS, sanitize_css_value, is_safe_hex_color and preset lookup are byte-identical" {
+    let presets: Vec<str> = ["paper", "obsidian", "forest", "Paper", "OBSIDIAN", " forest", "unknown", ""]
+    for name in presets {
+        let r = preset_by_name(name)
+        let l = bloodui.themes.preset_by_name(name)
+        assert r.is_some() == l.is_some()
+        match r {
+            .Some(p) => {
+                let lp: bloodui.themes.ThemePresetId = match l { .Some(x) => x, .None => .Paper }
+                // Token variables are byte-identical; each copy then appends its own
+                // component stylesheet (registry ships a condensed one, see below).
+                let vars = emit_theme_vars_css(preset_tokens(p))
+                assert vars == bloodui.themes.emit_preset_vars_css(lp)
+                assert vars == bloodui.themes.emit_theme_vars_css(bloodui.themes.preset_tokens(lp))
+                assert emit_theme_css(p) == "${vars}${emit_component_css()}"
+                assert emit_tokens_css(p) == emit_theme_css(p)
+                assert std.text.starts_with(bloodui.themes.emit_theme_css(lp), vars)
+                assert emit_palette_vars(palette_for(preset_tokens(p), .Dark)) == bloodui.themes.emit_palette_vars(bloodui.themes.palette_for(bloodui.themes.preset_tokens(lp), .Dark))
+                assert emit_palette_vars(palette_for(preset_tokens(p), .Light)) == bloodui.themes.emit_palette_vars(bloodui.themes.palette_for(bloodui.themes.preset_tokens(lp), .Light))
+            }
+            .None => {}
+        }
+    }
+    // Legitimate difference: the registry stylesheet is a condensed subset of the
+    // package one (no docs TOC / changelog / size-variant rules), so only the
+    // safety property is asserted for the static component CSS.
+    assert_css_vars_safe(emit_component_css())
+    assert_css_vars_safe(bloodui.themes.emit_component_css())
+    let i: u64 = 0u64
+    for v in hostile_css() {
+        check_custom(v, i)
+        i = i + 1u64
+    }
+}

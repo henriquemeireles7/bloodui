@@ -1,0 +1,435 @@
+namespace bloodui.cli
+
+priv fn test_temp_dir(tag: str) -> str needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    "/tmp/bloodui-cli-test-${tag}-${now}"
+}
+
+priv fn cleanup_dir(dir: str) needs { std.sys.Fs } {
+    let _ = try { std.sys.Fs.remove_tree(dir)?; true } catch { std.sys.IoError { .. } => false }
+}
+
+test "path traversal and namespace validators reject unsafe inputs" {
+    assert is_safe_target_file("button.blood")
+    assert is_safe_target_file("pricing-grid.blood")
+    assert !is_safe_target_file("")
+    assert !is_safe_target_file(".")
+    assert !is_safe_target_file("..")
+    assert !is_safe_target_file("../evil.blood")
+    assert !is_safe_target_file("sub/button.blood")
+    assert !is_safe_target_file("sub\\button.blood")
+    assert !is_safe_target_file(".hidden.blood")
+    assert is_safe_rel_path("registry/components/button.blood")
+    assert !is_safe_rel_path("/etc/passwd")
+    assert !is_safe_rel_path("../registry.json")
+    assert is_valid_namespace("ui")
+    assert is_valid_namespace("fresh_app")
+    assert is_valid_namespace("my_app.ui")
+    assert !is_valid_namespace("")
+    assert !is_valid_namespace("123bad")
+    assert !is_valid_namespace("bad..ns")
+    assert !is_valid_namespace("bad-ns")
+}
+
+test "replace_all_str substitutes namespace tokens accurately" {
+    let src = "namespace {{NAMESPACE}}\n// {{NAMESPACE}} ready\n"
+    let out = replace_all_str(src, "{{NAMESPACE}}", "fresh_app.ui")
+    assert out == "namespace fresh_app.ui\n// fresh_app.ui ready\n"
+}
+
+test "list command returns all registry items and supports --kind and --json" {
+    provide { std.sys.Host } {
+        let (code, text, err) = run_cli(["list"])
+        assert code == 0u8
+        assert err.is_empty()
+        assert text.contains("button")
+        assert text.contains("onboard")
+        assert text.contains("popover")
+        assert text.contains("tooltip")
+        assert text.contains("focus-keymap")
+        assert text.contains("pricing-grid")
+        assert text.contains("video-plates")
+        assert text.contains("feeds")
+        assert text.contains("radio-group")
+
+        let (jcode, jout, jerr) = run_cli(["list", "--kind", "section", "--json"])
+        assert jcode == 0u8
+        assert jerr.is_empty()
+        let sections = try { std.json.decode<Vec<RegistryItem>>(jout)? } catch { std.json.Bad { .. } => [] }
+        assert sections.len() == 12u64
+        assert sections[0u64].kind == "section"
+    }
+}
+
+test "init and add write selective templates, respect bloodui.json, and skip without --force" {
+    provide { std.sys.Host } {
+        let root = test_temp_dir("init-add")
+        defer cleanup_dir(root)
+        let out_dir = std.path.join(root, "src/ui")
+
+        let (c1, o1, e1) = run_cli(["init", "--out", out_dir.clone(), "--namespace", "demo_ui", "--preset", "forest"])
+        assert c1 == 0u8
+        assert e1.is_empty()
+        assert o1.contains("escape.blood")
+        assert o1.contains("tokens.blood")
+        assert o1.contains("bloodui.json")
+
+        let (c2, o2, e2) = run_cli(["add", "button", "pricing-grid", "--out", out_dir.clone()])
+        assert c2 == 0u8
+        assert e2.is_empty()
+        assert o2.contains("\"namespace\":\"demo_ui\"")
+        assert o2.contains("button.blood")
+        assert o2.contains("badge.blood")
+        assert o2.contains("pricing-grid.blood")
+
+        let btn_src = try { std.sys.Fs.read_text(std.path.join(out_dir, "button.blood"))? } catch { _ => "" }
+        assert btn_src.contains("namespace demo_ui")
+        assert !btn_src.contains("{{NAMESPACE}}")
+
+        let dialog_exists = try { std.sys.Fs.exists(std.path.join(out_dir, "dialog.blood"))? } catch { _ => true }
+        assert !dialog_exists
+
+        let (c3, o3, _) = run_cli(["add", "button", "--out", out_dir.clone()])
+        assert c3 == 0u8
+        let rep3 = try { std.json.decode<WriteReport>(o3)? } catch { std.json.Bad { .. } => WriteReport { command: "", out_dir: "", r#namespace: "", written: [], skipped: [] } }
+        assert rep3.written.len() == 0u64
+        assert rep3.skipped.len() >= 3u64
+
+        let (c4, o4, _) = run_cli(["add", "button", "--out", out_dir.clone(), "--force"])
+        assert c4 == 0u8
+        let rep4 = try { std.json.decode<WriteReport>(o4)? } catch { std.json.Bad { .. } => WriteReport { command: "", out_dir: "", r#namespace: "", written: [], skipped: [] } }
+        assert rep4.written.len() == 3u64
+
+        let (c5, _, e5) = run_cli(["add", "does-not-exist", "--out", out_dir.clone()])
+        assert c5 != 0u8
+        assert e5.contains("unknown registry item")
+    }
+}
+
+test "preview --out writes all 8 pages and supports preset and dark mode" {
+    provide { std.sys.Host } {
+        let root = test_temp_dir("preview")
+        defer cleanup_dir(root)
+        let (code, out, err) = run_cli(["preview", "--out", root.clone(), "--preset", "obsidian", "--theme", "dark"])
+        assert code == 0u8
+        assert err.is_empty()
+        let rep = try { std.json.decode<PreviewWriteReport>(out)? } catch { std.json.Bad { .. } => PreviewWriteReport { out_dir: "", preset: "", theme: "", files: [] } }
+        assert rep.files.len() == 8u64
+
+        let pg_html = try { std.sys.Fs.read_text(std.path.join(root, "playground.html"))? } catch { _ => "" }
+        assert pg_html.contains("const WASM_B64=\"AGFzbQE")
+        assert pg_html.contains("data-theme=\"dark\"")
+
+        let pg_file = std.path.join(root, "offline-pg.html")
+        let (pc, po, pe) = run_cli(["playground", "--out", pg_file.clone(), "--preset", "paper", "--theme", "light"])
+        assert pc == 0u8
+        assert pe.is_empty()
+        assert po.contains("\"wasm_gzip_bytes\":${bloodui.site.WASM_GZIP_BYTES}")
+        let single_pg = try { std.sys.Fs.read_text(pg_file)? } catch { _ => "" }
+        assert single_pg.contains("Wasm32 Arena Ready")
+
+        let (sc, _, se) = run_cli(["playground", "--serve"])
+        assert sc == 2u8
+        assert se.contains("--serve is not supported")
+
+        let idx = try { std.sys.Fs.read_text(std.path.join(root, "index.html"))? } catch { _ => "" }
+        assert idx.contains("data-theme=\"dark\"")
+        assert idx.contains("data-bui-test-mode=\"true\"")
+        assert idx.contains("—")
+
+        let comps = try { std.sys.Fs.read_text(std.path.join(root, "components.html"))? } catch { _ => "" }
+        assert comps.contains("role=\"dialog\"")
+        assert comps.contains("role=\"tablist\"")
+        assert comps.contains("bui-approval")
+        assert comps.contains("bui-money-input")
+        assert comps.contains("role=\"tooltip\" id=\"contrast-tip\"")
+        assert comps.contains("aria-describedby=\"contrast-tip\"")
+
+        let docs = try { std.sys.Fs.read_text(std.path.join(root, "docs.html"))? } catch { _ => "" }
+        assert docs.contains("Mode A")
+        assert docs.contains("Mode B")
+        assert docs.contains("<details class=\"bui-docs-toc-disclosure\">")
+        assert docs.contains("href=\"#what-gets-written\"")
+        assert docs.contains("<h3 id=\"what-gets-written\"")
+        assert docs.contains("bloodui add")
+
+        let sm = try { std.sys.Fs.read_text(std.path.join(root, "sitemap.xml"))? } catch { _ => "" }
+        assert sm.contains("<urlset")
+        let llms = try { std.sys.Fs.read_text(std.path.join(root, "llms.txt"))? } catch { _ => "" }
+        assert llms.contains("# bloodui")
+    }
+}
+
+test "preview router handles all routes, CSP contracts and 404" {
+    let site = build_preview_site(.Paper, .Light)
+    let home = route_kit_request(site, "/")
+    assert home.status == 200u16 && home.use_sandbox_csp && home.body == site.index_html
+    let comps = route_kit_request(site, "/components")
+    assert comps.status == 200u16 && comps.use_sandbox_csp && comps.content_type == "text/html; charset=utf-8" && comps.body == site.components_html
+    assert route_kit_request(site, "/docs").status == 200u16
+    assert route_kit_request(site, "/changelog").status == 200u16
+    assert route_kit_request(site, "/playground").status == 200u16
+    assert route_kit_request(site, "/sitemap.xml").content_type == "application/xml; charset=utf-8"
+    let robots = route_kit_request(site, "/robots.txt")
+    assert robots.status == 200u16 && !robots.use_sandbox_csp && robots.content_type == "text/plain; charset=utf-8"
+    assert route_kit_request(site, "/llms.txt").content_type == "text/plain; charset=utf-8"
+    let nf = route_kit_request(site, "/missing")
+    assert nf.status == 404u16 && !nf.use_sandbox_csp && nf.body == "404 Not Found\n"
+}
+
+test "preview CLI flags reject removed --server option and invalid port or max-requests" {
+    provide { std.sys.Host } {
+        assert !help_text().contains("--server")
+        assert !subcommand_help_text("preview").contains("--server")
+        let (c1, _, e1) = run_cli(["preview", "--serve", "--server", "legacy"])
+        assert c1 == 2u8 && e1.contains("unexpected argument '--server'")
+        let (c2, _, e2) = run_cli(["preview", "--serve", "--port", "70000"])
+        assert c2 == 2u8 && e2.contains("port out of range")
+        let (c3, _, e3) = run_cli(["preview", "--serve", "--max-requests", "nope"])
+        assert c3 == 2u8 && e3.contains("invalid --max-requests")
+        let (c4, _, e4) = run_cli(["preview"])
+        assert c4 == 2u8 && e4.contains("pass --out <dir> or --serve")
+    }
+}
+
+priv fn serve_preview_listener(
+    listener: std.os.Fd,
+    site: PreviewSite,
+    max_requests: u64,
+    read_timeout_ms: i64,
+    idle_timeout_ms: i64,
+) -> bloodkit.http.ServeStats needs { std.sys.Net, std.sys.Clock, std.sys.Poll } {
+    let cfg = PreviewServerConfig {
+        max_requests: max_requests,
+        read_timeout_ms: read_timeout_ms,
+        idle_timeout_ms: idle_timeout_ms,
+    }
+    serve_preview_kit_with_stats(listener, site, cfg)
+}
+
+priv fn preview_test_read_all(fd: std.os.Fd) -> str needs { std.sys.Net } {
+    let buf = std.bytes.Bytes.with_capacity(2048u64)
+    loop {
+        let n = try { std.sys.Net.recv_upto(fd, mut buf, 8192u64)? } catch { std.sys.IoError { .. } => 0u64 }
+        if n == 0u64 { break }
+    }
+    std.text.from_utf8_lossy(buf.view_of())
+}
+
+test "live loopback Poll preview: idle pre-connect and slowloris do NOT stall healthy GET /" {
+    provide { std.sys.Host } {
+        let site = build_preview_site(.Paper, .Light)
+        let (listener, addr) = test_listen_loopback()?
+        defer std.sys.Net.close_quiet(move listener)
+
+        let idle = std.sys.Net.connect(addr, .None)?
+        defer std.sys.Net.close_quiet(move idle)
+
+        let slow = std.sys.Net.connect(addr, .None)?
+        defer std.sys.Net.close_quiet(move slow)
+        std.sys.Net.send(slow, std.bytes.of_str("GET / HTTP/1.1\r\n").view_of())?
+
+        let healthy = connect_and_send_fin(addr, "GET /components HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")?
+        defer std.sys.Net.close_quiet(move healthy)
+
+        let t0 = std.sys.Clock.now()
+        let stats = provide { std.sys.Poll.Live } {
+            serve_preview_listener(listener, site, 1u64, 1500i64, 1500i64)
+        }
+        let elapsed_ms = (std.sys.Clock.now() - t0) / 1_000_000u64
+        assert stats.served == 1u64
+        assert stats.final_pending_write_bytes == 0u64
+        assert elapsed_ms < 500u64
+
+        let wire = preview_test_read_all(healthy)
+        assert wire.starts_with("HTTP/1.1 200 OK\r\n")
+        assert wire.contains("role=\"dialog\"")
+    }
+}
+
+test "live loopback Poll preview: dropped mid-request returns 400 and large /playground flushes cleanly" {
+    provide { std.sys.Host } {
+        let site = build_preview_site(.Paper, .Light)
+        let (listener, addr) = test_listen_loopback()?
+        defer std.sys.Net.close_quiet(move listener)
+
+        let dropped = connect_and_send_fin(addr, "GET /com")?
+        defer std.sys.Net.close_quiet(move dropped)
+
+        let pg = connect_and_send_fin(addr, "GET /playground HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")?
+        defer std.sys.Net.close_quiet(move pg)
+
+        let stats = provide { std.sys.Poll.Live } {
+            serve_preview_listener(listener, site, 1u64, 1500i64, 1500i64)
+        }
+        assert stats.served == 1u64
+        assert stats.rejected_400 >= 1u64
+        assert stats.final_pending_write_bytes == 0u64
+
+        let drop_wire = preview_test_read_all(dropped)
+        assert drop_wire.starts_with("HTTP/1.1 400 Bad Request\r\n")
+
+        let pg_wire = preview_test_read_all(pg)
+        assert pg_wire.starts_with("HTTP/1.1 200 OK\r\n")
+        assert pg_wire.contains("Wasm32 Arena Ready")
+    }
+}
+
+test "bench command runs all 18 microbenchmarks and outputs valid JSON" {
+    provide { std.sys.Host } {
+        let (code, out, err) = run_cli(["bench", "--n", "5"])
+        assert code == 0u8
+        assert err.is_empty()
+        let rep = try { std.json.decode<BenchReport>(out)? } catch { std.json.Bad { .. } => BenchReport { version: "", iterations: 0u64, benchmarks: [] } }
+        assert rep.iterations == 5u64
+        assert rep.benchmarks.len() == 18u64
+        assert rep.benchmarks[13u64].name == "extract_toc_2000_lines"
+        assert rep.benchmarks[14u64].name == "render_docs_toc_200_entries"
+        assert rep.benchmarks[14u64].checksum > 0u64
+        assert rep.benchmarks[15u64].name == "render_skeleton_20"
+        assert rep.benchmarks[15u64].checksum > 0u64
+        assert rep.benchmarks[16u64].name == "render_breadcrumb_8"
+        assert rep.benchmarks[16u64].checksum > 0u64
+        assert rep.benchmarks[17u64].name == "render_feeds_50_items"
+        assert rep.benchmarks[17u64].checksum > 0u64
+        assert rep.benchmarks[12u64].name == "render_choices_radio50"
+        assert rep.benchmarks[0u64].name == "escape_html_clean"
+        assert rep.benchmarks[6u64].name == "render_page_shell"
+        assert rep.benchmarks[0u64].checksum > 0u64
+    }
+}
+
+priv fn make_test_png_bytes(w: u32, h: u32) -> Vec<u8> {
+    let out: Vec<u8> = [137u8, 80u8, 78u8, 71u8, 13u8, 10u8, 26u8, 10u8]
+    out.push(0u8); out.push(0u8); out.push(0u8); out.push(13u8)
+    let ihdr: Vec<u8> = [
+        73u8, 72u8, 68u8, 82u8,
+        ((w >> 24u32) & 0xFFu32).to_u8(), ((w >> 16u32) & 0xFFu32).to_u8(),
+        ((w >> 8u32) & 0xFFu32).to_u8(), (w & 0xFFu32).to_u8(),
+        ((h >> 24u32) & 0xFFu32).to_u8(), ((h >> 16u32) & 0xFFu32).to_u8(),
+        ((h >> 8u32) & 0xFFu32).to_u8(), (h & 0xFFu32).to_u8(),
+        8u8, 6u8, 0u8, 0u8, 0u8,
+    ]
+    for b in ihdr { out.push(b) }
+    let crc = bloodkit.visual.crc32_ieee(ihdr.view_of())
+    out.push(((crc >> 24u32) & 0xFFu32).to_u8())
+    out.push(((crc >> 16u32) & 0xFFu32).to_u8())
+    out.push(((crc >> 8u32) & 0xFFu32).to_u8())
+    out.push((crc & 0xFFu32).to_u8())
+    out
+}
+
+test "pinned clot.lib otel_schema and bloodkit.visual WCAG 2.2 AA + viewport PNG QA" {
+    provide { std.sys.Host } {
+        assert otel_schema() == "freewill.otel.v1"
+        assert !clot.lib.version().is_empty()
+        for id in bloodui.themes.all_preset_ids() {
+            assert verify_preset_visual_aa(id)
+        }
+        // Strict no-round-up WCAG 2.2 AA boundary check (#767776 on #FFFFFF ~4.496:1 < 4.5:1)
+        let b_fg = bloodkit.visual.parse_hex_rgb("#767776")?
+        let b_bg = bloodkit.visual.parse_hex_rgb("#FFFFFF")?
+        assert !bloodkit.visual.passes_wcag_aa(b_fg, b_bg, false)
+        assert bloodkit.visual.passes_wcag_aa(b_fg, b_bg, true)
+
+        let td = std.r#test.TempDir.with_prefix("bui-vis-")?
+        defer std.test.TempDir.close_quiet(move td)
+        let png_path = std.path.join(td.path(), "desktop.png")
+        let png = make_test_png_bytes(1440u32, 900u32)
+        std.sys.Fs.write(png_path, png)?
+        let ok_res = check_preview_screenshot(png_path, bloodkit.visual.DESKTOP_1440X900, 16u64)?
+        assert ok_res.ok
+        assert ok_res.info.width == 1440u32 && ok_res.info.height == 900u32
+        let mismatch = check_preview_screenshot(png_path, bloodkit.visual.MOBILE_390X844, 16u64)?
+        assert !mismatch.ok
+
+        let (qcode, qout, qerr) = run_cli(["qa", "--preset", "paper", "--png", png_path, "--viewport", "desktop"])
+        assert qcode == 0u8 && qerr.is_empty()
+        assert qout.contains("\"ok\":true") && qout.contains("\"otel_schema\":\"freewill.otel.v1\"")
+    }
+}
+
+test "agent-friendly CLI DX: did-you-mean, invalid kind, --json, --force hint, subcommand --help, nested playground --out, preset hints" {
+    provide { std.sys.Host } {
+        // 1. Levenshtein & did-you-mean on unknown item
+        assert levenshtein_distance("buton", "button") == 1u64
+        assert levenshtein_distance("skelton", "skeleton") == 1u64
+        assert levenshtein_distance("breadcrum", "breadcrumb") == 1u64
+        let (dc, _, de) = run_cli(["add", "buton"])
+        assert dc != 0u8
+        assert de.contains("did you mean: button")
+        assert de.contains("Run 'bloodui list' to see all items.")
+
+        let (sc, _, se) = run_cli(["add", "skelton"])
+        assert sc != 0u8
+        assert se.contains("did you mean: skeleton")
+
+        let (bc, _, be) = run_cli(["add", "breadcrum"])
+        assert bc != 0u8
+        assert be.contains("did you mean: breadcrumb")
+
+        // 2. list --kind <invalid> rejects with exit 2 and valid kinds
+        let (kc, ko, ke) = run_cli(["list", "--kind", "widget"])
+        assert kc == 2u8
+        assert ko.is_empty()
+        assert ke.contains("expected component|section|lib|theme")
+
+        // 3. list shows skeleton & breadcrumb
+        let (lc, lo, le) = run_cli(["list", "--kind", "component"])
+        assert lc == 0u8 && le.is_empty()
+        assert lo.contains("skeleton")
+        assert lo.contains("breadcrumb")
+
+        // 4. init --json, add skeleton breadcrumb --json, and --force hint on skipped files
+        let root = test_temp_dir("dx")
+        defer cleanup_dir(root)
+        let out_dir = std.path.join(root, "src/ui")
+
+        let (ic, io, ie) = run_cli(["init", "--out", out_dir.clone(), "--namespace", "dx_ui", "--json"])
+        assert ic == 0u8 && ie.is_empty()
+        let irep = try { std.json.decode<WriteReport>(io)? } catch { std.json.Bad { .. } => WriteReport { command: "", out_dir: "", r#namespace: "", written: [], skipped: [] } }
+        assert irep.command == "init" && irep.r#namespace == "dx_ui" && irep.written.len() == 3u64 && irep.hint.is_empty()
+
+        let (ac, ao, ae) = run_cli(["add", "skeleton", "breadcrumb", "--out", out_dir.clone(), "--json"])
+        assert ac == 0u8 && ae.is_empty()
+        let arep = try { std.json.decode<WriteReport>(ao)? } catch { std.json.Bad { .. } => WriteReport { command: "", out_dir: "", r#namespace: "", written: [], skipped: [] } }
+        assert arep.command == "add" && arep.written.contains("skeleton.blood") && arep.written.contains("breadcrumb.blood")
+        assert arep.hint == SKIPPED_FORCE_HINT
+
+        // Re-running without --json emits --force hint in both JSON report and stderr
+        let (ac2, ao2, ae2) = run_cli(["add", "skeleton", "--out", out_dir.clone()])
+        assert ac2 == 0u8
+        assert ao2.contains("Pass --force to overwrite existing files.")
+        assert ae2.contains("Pass --force to overwrite existing files.")
+
+        // Re-running with --json keeps stderr clean while keeping hint in JSON
+        let (ac3, ao3, ae3) = run_cli(["add", "skeleton", "--out", out_dir.clone(), "--json"])
+        assert ac3 == 0u8 && ae3.is_empty()
+        assert ao3.contains("Pass --force to overwrite existing files.")
+
+        // 5. Subcommand --help and -h exit 0 on every subcommand
+        let cmds: Vec<str> = ["list", "init", "add", "preview", "playground", "qa", "bench"]
+        for cmd in cmds {
+            let (hc1, ho1, he1) = run_cli([cmd.clone(), "--help"])
+            assert hc1 == 0u8 && he1.is_empty() && ho1.contains("bloodui ${cmd}")
+            let (hc2, ho2, he2) = run_cli([cmd.clone(), "-h"])
+            assert hc2 == 0u8 && he2.is_empty() && ho2 == ho1
+        }
+
+        // 6. playground --out nested/dir/pg.html creates parent dirs automatically
+        let nested_pg = std.path.join(root, "nested/deep/dir/pg.html")
+        let (pgc, pgo, pge) = run_cli(["playground", "--out", nested_pg.clone()])
+        assert pgc == 0u8 && pge.is_empty() && pgo.contains("pg.html")
+        assert file_exists(nested_pg)
+
+        // 7. --preset bogus prints expected values on init, preview, playground, qa
+        let (_, _, pe_init) = run_cli(["init", "--preset", "bogus"])
+        assert pe_init.contains("(expected paper|obsidian|forest)")
+        let (_, _, pe_prev) = run_cli(["preview", "--out", std.path.join(root, "p"), "--preset", "bogus"])
+        assert pe_prev.contains("(expected paper|obsidian|forest)")
+        let (_, _, pe_pg) = run_cli(["playground", "--out", std.path.join(root, "p.html"), "--preset", "bogus"])
+        assert pe_pg.contains("(expected paper|obsidian|forest)")
+        let (_, _, pe_qa) = run_cli(["qa", "--preset", "bogus"])
+        assert pe_qa.contains("(expected paper|obsidian|forest)")
+    }
+}

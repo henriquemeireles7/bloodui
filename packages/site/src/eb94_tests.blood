@@ -1,0 +1,273 @@
+namespace bloodui.site
+
+test "render_theme_toggle_script sanitizes storage key and respects default mode" {
+    let s1 = render_theme_toggle_script("acme:theme_v1", .Dark)
+    assert s1.contains("var k='acme:theme_v1';")
+    assert s1.contains("?'dark':'dark'")
+    assert s1.contains("[data-bui-theme-toggle]")
+    assert s1.contains("aria-pressed")
+
+    let hostile = render_theme_toggle_script("x';alert(1);//", .Light)
+    assert hostile.contains("var k='bui-theme';")
+    assert !hostile.contains("alert(1)")
+    assert hostile.contains("?'dark':'light'")
+}
+
+test "render_app_shell supports presets, custom ThemeTokens, custom CSS prefix, macOS chrome, and escapes XSS" {
+    let html = render_app_shell(AppShellConfig {
+        title: "Studio <Deck> & Co",
+        preset: .Amber,
+        css_prefix: "acme",
+        app_id: "studio-app",
+        storage_key: "acme-theme",
+        macos_chrome: true,
+        nav_html: "<a href=\"/\">Home</a>",
+        body_html: "<h1>Dashboard</h1>",
+        extra_html: "<aside id=\"support\">Help</aside>",
+    })
+    assert html.contains("<!doctype html><html lang=\"en\" data-theme=\"dark\" class=\"bui-macos\" data-app=\"studio-app\">")
+    assert html.contains("<title>Studio &lt;Deck&gt; &amp; Co</title>")
+    assert html.contains("--acme-bg: #0B0C10;")
+    assert html.contains("var(--acme-surface)")
+    assert !html.contains("--bui-")
+    assert html.contains("class=\"bui-skip\"")
+    assert html.contains("class=\"bui-app-header\"")
+    assert html.contains("data-bui-theme-toggle")
+    assert html.contains("aria-pressed=\"true\"")
+    assert html.contains("<main id=\"bui-app-main\" class=\"bui-app-main bui-mo-stagger\" tabindex=\"-1\"><h1>Dashboard</h1></main>")
+    assert html.contains("<aside id=\"support\">Help</aside>")
+    assert html.contains("var k='acme-theme';")
+
+    let custom_tokens = bloodui.themes.preset_tokens(.Cobalt)
+    let custom_html = render_app_shell(AppShellConfig {
+        title: "Custom App",
+        custom_theme: .Some(custom_tokens),
+        default_mode: .Some(.Dark),
+        css_prefix: "bui",
+        lang: "bad\"onload=1",
+        app_id: "x\"><script>",
+        body_html: "<p>Ready</p>",
+    })
+    assert custom_html.contains("lang=\"en\"")
+    assert custom_html.contains("data-theme=\"dark\"")
+    assert custom_html.contains("--bui-bg: #0F172A;")
+    assert !custom_html.contains("<script>alert")
+    assert !custom_html.contains("onload=1")
+}
+
+test "render_privacy_policy_html and render_terms_html escape XSS and validate mailto links" {
+    let cfg = LegalDocConfig {
+        app_name: "  Atlas Cloud  ",
+        company_name: "Atlas Labs LLC",
+        contact_email: "privacy@atlas.example",
+        effective_date: "2026-01-15",
+    }
+    let privacy = render_privacy_policy_html(cfg)
+    assert privacy.contains("<article class=\"bui-legal\" aria-labelledby=\"bui-privacy-title\">")
+    assert privacy.contains("Privacy Policy &mdash; Atlas Cloud</h1>")
+    assert privacy.contains("Controller: Atlas Labs LLC &middot; Effective: <time>2026-01-15</time>")
+    assert privacy.contains("<a href=\"mailto:privacy@atlas.example\">privacy@atlas.example</a>")
+
+    let terms = render_terms_html(cfg)
+    assert terms.contains("<article class=\"bui-legal\" aria-labelledby=\"bui-terms-title\">")
+    assert terms.contains("Terms of Service &mdash; Atlas Cloud</h1>")
+    assert terms.contains("Provider: Atlas Labs LLC")
+    assert terms.contains("<a href=\"mailto:privacy@atlas.example\">privacy@atlas.example</a>")
+
+    let hostile = LegalDocConfig {
+        app_name: "<script>alert(1)</script>",
+        company_name: "Evil\"Co",
+        contact_email: "javascript:alert(1)",
+        effective_date: "<b>today</b>",
+    }
+    let bad_p = render_privacy_policy_html(hostile)
+    assert !bad_p.contains("<script>")
+    assert !bad_p.contains("mailto:javascript:")
+    assert bad_p.contains("&lt;script&gt;alert(1)&lt;/script&gt;")
+    assert bad_p.contains("<span>javascript:alert(1)</span>")
+}
+
+test "render_consent_banner_html has equal-weight choices, zero scripts/handlers, and validated URLs" {
+    let banner = render_consent_banner_html(ConsentBannerConfig {
+        privacy_url: "/legal/privacy",
+        action_url: "/consent/save",
+    })
+    assert banner.contains("class=\"bui-consent-banner\"")
+    assert banner.contains("href=\"/legal/privacy\"")
+    assert banner.contains("action=\"/consent/save\"")
+    assert banner.contains("value=\"reject\"")
+    assert banner.contains("Reject All</button>")
+    assert banner.contains("value=\"essential\"")
+    assert banner.contains("Essential Only</button>")
+    assert banner.contains("value=\"analytics\"")
+    assert banner.contains("Accept Analytics</button>")
+    assert !banner.contains("<script")
+    assert !banner.contains("onclick=")
+    assert !banner.contains("onload=")
+
+    let hostile = render_consent_banner_html(ConsentBannerConfig {
+        privacy_url: "javascript:alert(1)",
+        action_url: "//evil.example/steal",
+    })
+    assert hostile.contains("href=\"/privacy\"")
+    assert hostile.contains("action=\"/api/privacy/consent\"")
+    assert !hostile.contains("javascript:")
+    assert !hostile.contains("evil.example")
+
+    let traversal = render_consent_banner_html(ConsentBannerConfig {
+        privacy_url: "/../etc/passwd",
+        action_url: "https://example.com/consent",
+    })
+    assert traversal.contains("href=\"/privacy\"")
+    assert traversal.contains("action=\"https://example.com/consent\"")
+}
+
+test "render_json_ld_software_app and render_json_ld_article emit structured schema and block script breakout" {
+    let app_ld = render_json_ld_software_app(SoftwareAppJsonLd {
+        name: "Atlas Studio",
+        description: "Fast desktop workspace",
+        url: "https://atlas.example/app",
+        application_category: "MultimediaApplication",
+        operating_system: "macOS, Linux",
+        price: "29",
+        price_currency: "USD",
+        image: "https://atlas.example/og.png",
+        author: "Atlas Labs",
+    })
+    assert app_ld.contains("\"@type\":\"SoftwareApplication\"")
+    assert app_ld.contains("\"applicationCategory\":\"MultimediaApplication\"")
+    assert app_ld.contains("\"operatingSystem\":\"macOS, Linux\"")
+    assert app_ld.contains("\"author\":{\"@type\":\"Organization\",\"name\":\"Atlas Labs\"}")
+    assert app_ld.contains("\"offers\":{\"@type\":\"Offer\",\"price\":\"29\",\"priceCurrency\":\"USD\"}")
+
+    let sep_buf = std.bytes.Bytes.with_capacity(16u64)
+    sep_buf.push_str("A")
+    sep_buf.push_byte(226u8)
+    sep_buf.push_byte(128u8)
+    sep_buf.push_byte(168u8)
+    sep_buf.push_byte(226u8)
+    sep_buf.push_byte(128u8)
+    sep_buf.push_byte(169u8)
+    sep_buf.push_str("</script>")
+    let hostile_str = try { std.bytes.Bytes.into_str(move sep_buf)? } catch { _ => "" }
+
+    let xss_app = render_json_ld_software_app(SoftwareAppJsonLd {
+        name: hostile_str.clone(),
+        url: "javascript:alert(1)",
+        image: "data:text/html,x",
+    })
+    assert !xss_app.contains("</script><")
+    assert xss_app.contains("\\u2028\\u2029\\u003c/script\\u003e")
+    assert !xss_app.contains("javascript:")
+    assert !xss_app.contains("data:text")
+
+    let art_ld = render_json_ld_article(ArticleJsonLd {
+        headline: "Shipping Fast UI",
+        description: "How we cut CSS latency",
+        url: "https://atlas.example/blog/fast-ui",
+        author: "Alex Rivera",
+        date_published: "2026-01-10",
+        date_modified: "2026-01-14",
+        image: "/images/fast-ui.png",
+        publisher: "Atlas Labs",
+    })
+    assert art_ld.contains("\"@type\":\"Article\"")
+    assert art_ld.contains("\"headline\":\"Shipping Fast UI\"")
+    assert art_ld.contains("\"datePublished\":\"2026-01-10\"")
+    assert art_ld.contains("\"dateModified\":\"2026-01-14\"")
+    assert art_ld.contains("\"author\":{\"@type\":\"Person\",\"name\":\"Alex Rivera\"}")
+    assert art_ld.contains("\"publisher\":{\"@type\":\"Organization\",\"name\":\"Atlas Labs\"}")
+
+    let xss_art = render_json_ld_article(ArticleJsonLd {
+        headline: hostile_str,
+        url: "vbscript:x",
+        publisher: "Pub & <Co>",
+    })
+    assert xss_art.contains("\\u2028\\u2029\\u003c/script\\u003e")
+    assert xss_art.contains("Pub \\u0026 \\u003cCo\\u003e")
+    assert !xss_art.contains("vbscript:")
+}
+
+test "audit_page_seo scores clean pages 100 and catches metadata and HTML hygiene issues" {
+    let clean = audit_page_seo(SeoPageInput {
+        title: "Atlas Studio — Fast Desktop & Web UI",
+        description: "Build accessible, zero-runtime web and desktop interfaces with WCAG 2.2 AA verified themes.",
+        canonical_url: "https://atlas.example/studio",
+        og_title: "Atlas Studio",
+        og_description: "Accessible UI primitives and themes.",
+        og_image: "https://atlas.example/og.png",
+        robots: "index,follow",
+        html: "<main><h1>Atlas Studio</h1><img src=\"/hero.png\" alt=\"Studio screenshot\"/><img src=\"/dot.svg\" alt=\"\"/></main>",
+    })
+    assert clean.ok
+    assert clean.score == 100u64
+    assert clean.error_count == 0u64
+    assert clean.warning_count == 0u64
+    assert clean.findings.len() == 0u64
+
+    let broken = audit_page_seo(SeoPageInput {
+        title: "",
+        description: "Too short",
+        canonical_url: "/relative-only",
+        og_title: "",
+        og_description: "",
+        og_image: "javascript:alert(1)",
+        robots: "noindex,nofollow",
+        html: "<section><p>No heading</p><IMG src=\"/a.png\" data-alt=\"nope\"/><img src=\"/b.png\"></section>",
+    })
+    assert !broken.ok
+    assert broken.error_count == 5u64
+    assert broken.warning_count == 3u64
+    assert broken.score == 0u64
+
+    let multi_h1 = audit_page_seo(SeoPageInput {
+        title: "Atlas Documentation & Reference Guide",
+        description: "Complete API reference, accessibility guides, and theme contrast tools for building interfaces.",
+        canonical_url: "https://atlas.example/docs",
+        og_title: "Atlas Docs",
+        og_description: "Complete API reference.",
+        html: "<h1>First</h1><H1 class=\"sub\">Second</H1>",
+    })
+    assert multi_h1.ok
+    assert multi_h1.error_count == 0u64
+    assert multi_h1.warning_count == 1u64
+    assert multi_h1.score == 92u64
+}
+
+test "ten-rounds hardening: mailto domain dots, bare scheme JSON-LD URLs, and whitespace canonical URLs" {
+    let bad_mail = render_privacy_policy_html(LegalDocConfig {
+        app_name: "Atlas",
+        company_name: "Atlas Labs",
+        contact_email: "privacy@localhost",
+        effective_date: "2026-01-15",
+    })
+    assert !bad_mail.contains("mailto:privacy@localhost")
+    assert bad_mail.contains("<span>privacy@localhost</span>")
+
+    let double_dot = render_terms_html(LegalDocConfig {
+        app_name: "Atlas",
+        company_name: "Atlas Labs",
+        contact_email: "privacy@atlas..example",
+        effective_date: "2026-01-15",
+    })
+    assert !double_dot.contains("mailto:")
+
+    let bare_scheme = render_json_ld_software_app(SoftwareAppJsonLd {
+        name: "Atlas",
+        url: "https://",
+        image: "http://",
+    })
+    assert !bare_scheme.contains("\"url\":")
+    assert !bare_scheme.contains("\"image\":")
+
+    let ws_canon = audit_page_seo(SeoPageInput {
+        title: "Atlas Studio — Fast Desktop & Web UI",
+        description: "Build accessible, zero-runtime web and desktop interfaces with WCAG 2.2 AA verified themes.",
+        canonical_url: "https://atlas.example/bad path",
+        og_title: "Atlas",
+        og_description: "Accessible UI.",
+        html: "<h1>Atlas</h1>",
+    })
+    assert !ws_canon.ok
+    assert ws_canon.error_count == 1u64
+}

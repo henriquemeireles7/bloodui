@@ -1,0 +1,354 @@
+namespace bloodui.core
+
+@inline(always)
+priv fn is_html_special(b: u8) -> bool {
+    if b > 62u8 {
+        return false
+    }
+    b == 38u8 || b == 60u8 || b == 62u8 || b == 34u8 || b == 39u8
+}
+
+@inline(always)
+priv fn is_attr_special(b: u8) -> bool {
+    is_html_special(b) || b == 96u8
+}
+
+/// Streams a single byte into `out`, escaping HTML special characters (`&`, `<`, `>`, `"`, `'`) and passing other bytes through unchanged.
+@inline(always)
+pub fn push_escaped_html_byte(mut out: std.bytes.Bytes, b: u8) {
+    match b {
+        38u8 => out.push_str("&amp;")
+        60u8 => out.push_str("&lt;")
+        62u8 => out.push_str("&gt;")
+        34u8 => out.push_str("&quot;")
+        39u8 => out.push_str("&#39;")
+        _ => out.push_byte(b)
+    }
+}
+
+@inline(always)
+priv fn push_html_entity(mut out: std.bytes.Bytes, b: u8) {
+    if b == 96u8 {
+        out.push_str("&#96;")
+    } else {
+        push_escaped_html_byte(mut out, b)
+    }
+}
+
+@inline(always)
+priv fn is_escape_hit(b: u8, escape_tick: bool) -> bool {
+    if escape_tick { is_attr_special(b) } else { is_html_special(b) }
+}
+
+priv fn find_first_special(raw: [u8], escape_tick: bool) -> u64 {
+    let n = raw.len()
+    let i: u64 = 0u64
+    while i < n {
+        if is_escape_hit(raw[i], escape_tick) {
+            return i
+        }
+        i = i + 1u64
+    }
+    n
+}
+
+priv fn push_escaped_tail(mut out: std.bytes.Bytes, raw: [u8], first: u64, escape_tick: bool) {
+    let n = raw.len()
+    if first > 0u64 {
+        out.push_bytes(raw[0u64..first])
+    }
+    push_html_entity(mut out, raw[first])
+    let last = first + 1u64
+    let i = last
+    while i < n {
+        let b = raw[i]
+        if is_escape_hit(b, escape_tick) {
+            if i > last {
+                out.push_bytes(raw[last..i])
+            }
+            push_html_entity(mut out, b)
+            last = i + 1u64
+        }
+        i = i + 1u64
+    }
+    if last < n {
+        out.push_bytes(raw[last..n])
+    }
+}
+
+priv fn push_escaped_with_backtick(mut out: std.bytes.Bytes, s: str, escape_tick: bool) {
+    let raw: [u8] = s
+    let first = find_first_special(raw, escape_tick)
+    if first == raw.len() {
+        out.push_str(s)
+        return
+    }
+    push_escaped_tail(mut out, raw, first, escape_tick)
+}
+
+/// Streams HTML-escaped text (`&`, `<`, `>`, `"`, `'`) directly into `out` with zero intermediate allocation.
+pub fn push_escaped_html(mut out: std.bytes.Bytes, s: str) {
+    push_escaped_with_backtick(mut out, s, false)
+}
+
+/// Streams HTML-attribute-escaped text (`&`, `<`, `>`, `"`, `'`, `` ` ``) directly into `out` with zero intermediate allocation.
+pub fn push_escaped_attr(mut out: std.bytes.Bytes, s: str) {
+    push_escaped_with_backtick(mut out, s, true)
+}
+
+priv fn escape_with_backtick(s: str, escape_tick: bool) -> str {
+    let raw: [u8] = s
+    let n = raw.len()
+    let first = find_first_special(raw, escape_tick)
+    if first == n {
+        return s.clone()
+    }
+    let out = std.bytes.Bytes.with_capacity(n + 32u64)
+    push_escaped_tail(mut out, raw, first, escape_tick)
+    bytes_to_str(move out)
+}
+
+/// Escapes HTML special characters (`&`, `<`, `>`, `"`, `'`) with a zero-copy fast path.
+pub fn escape_html(s: str) -> str {
+    escape_with_backtick(s, false)
+}
+
+/// Escapes HTML attribute special characters (`&`, `<`, `>`, `"`, `'`, `` ` ``) with a fast path.
+pub fn escape_attr(s: str) -> str {
+    escape_with_backtick(s, true)
+}
+
+@inline(always)
+priv fn ascii_lower(b: u8) -> u8 {
+    if b >= 65u8 && b <= 90u8 {
+        b + 32u8
+    } else {
+        b
+    }
+}
+
+priv fn starts_with_icase(raw: [u8], prefix: [u8]) -> bool {
+    let plen = prefix.len()
+    if raw.len() < plen {
+        return false
+    }
+    let i: u64 = 0u64
+    while i < plen {
+        if ascii_lower(raw[i]) != prefix[i] {
+            return false
+        }
+        i = i + 1u64
+    }
+    true
+}
+
+/// Returns true when `raw[pos..]` starts with lowercase ASCII `pat` (case-insensitive).
+@inline(always)
+pub fn matches_icase_at(raw: [u8], pos: u64, pat: [u8]) -> bool {
+    pos <= raw.len() && starts_with_icase(raw[pos..raw.len()], pat)
+}
+
+/// Returns `(start, end)` bounds of `raw` with leading and trailing ASCII whitespace (`<= 0x20`) trimmed.
+@inline(always)
+pub fn trim_ascii_bounds(raw: [u8]) -> (u64, u64) {
+    let n = raw.len()
+    let s: u64 = 0u64
+    while s < n && raw[s] <= 32u8 {
+        s = s + 1u64
+    }
+    let e = n
+    while e > s && raw[e - 1u64] <= 32u8 {
+        e = e - 1u64
+    }
+    (s, e)
+}
+
+priv fn has_ctrl_byte(raw: [u8]) -> bool {
+    let i: u64 = 0u64
+    while i < raw.len() {
+        let b = raw[i]
+        if b < 32u8 || b == 127u8 {
+            return true
+        }
+        i = i + 1u64
+    }
+    false
+}
+
+/// Returns true if `raw` contains any ASCII control byte, space (`<= 0x20`), or DEL (`0x7f`).
+@inline(always)
+pub fn has_ctrl_or_space_byte(raw: [u8]) -> bool {
+    let i: u64 = 0u64
+    while i < raw.len() {
+        let b = raw[i]
+        if b <= 32u8 || b == 127u8 {
+            return true
+        }
+        i = i + 1u64
+    }
+    false
+}
+
+priv fn has_colon_in_scheme(raw: [u8]) -> bool {
+    let i: u64 = 0u64
+    while i < raw.len() {
+        let b = raw[i]
+        if b == 58u8 {
+            return true
+        }
+        if b == 47u8 || b == 63u8 || b == 35u8 {
+            return false
+        }
+        i = i + 1u64
+    }
+    false
+}
+
+priv fn has_entity_in_scheme(raw: [u8]) -> bool {
+    let n = raw.len()
+    let i: u64 = 0u64
+    while i + 1u64 < n {
+        let b = raw[i]
+        if b == 38u8 && raw[i + 1u64] == 35u8 {
+            return true
+        }
+        if b == 47u8 || b == 63u8 || b == 35u8 {
+            return false
+        }
+        i = i + 1u64
+    }
+    false
+}
+
+priv fn is_safe_slash_path(raw: [u8]) -> bool {
+    if raw.len() > 1u64 && (raw[1u64] == 47u8 || raw[1u64] == 92u8) {
+        return false
+    }
+    true
+}
+
+priv fn is_safe_url_slice(raw: [u8]) -> bool {
+    if raw.len() == 0u64 || has_ctrl_or_space_byte(raw) || raw[0u64] == 92u8 {
+        return false
+    }
+    if raw[0u64] == 47u8 {
+        return is_safe_slash_path(raw)
+    }
+    if raw[0u64] == 35u8 {
+        return true
+    }
+    let https_p: [u8] = "https://"
+    let http_p: [u8] = "http://"
+    let mailto_p: [u8] = "mailto:"
+    if starts_with_icase(raw, https_p) || starts_with_icase(raw, http_p) || starts_with_icase(raw, mailto_p) {
+        return true
+    }
+    !has_colon_in_scheme(raw) && !has_entity_in_scheme(raw)
+}
+
+/// Streams a sanitized and attribute-escaped URL directly into `out` without intermediate string allocation.
+/// Returns `false` (writing nothing) when `url` is empty or ASCII whitespace-only.
+pub fn push_sanitized_url_attr(mut out: std.bytes.Bytes, url: str) -> bool {
+    let raw: [u8] = url
+    let bounds = trim_ascii_bounds(raw)
+    let start = bounds.0
+    let end = bounds.1
+    if start >= end {
+        return false
+    }
+    let slice = raw[start..end]
+    if is_safe_url_slice(slice) {
+        push_escaped_attr(mut out, url[start..end])
+    } else {
+        out.push_byte(35u8)
+    }
+    true
+}
+
+/// Sanitizes a URL for safe use in `href` or `src` attributes, blocking unsafe schemes like `javascript:`, `data:`, and `vbscript:`.
+pub fn sanitize_url(url: str) -> str {
+    let raw: [u8] = url
+    let bounds = trim_ascii_bounds(raw)
+    let start = bounds.0
+    let end = bounds.1
+    if start >= end {
+        return "#"
+    }
+    let slice = raw[start..end]
+    if is_safe_url_slice(slice) {
+        url[start..end].clone()
+    } else {
+        "#"
+    }
+}
+
+@inline(always)
+priv fn is_id_byte(b: u8) -> bool {
+    (b >= 97u8 && b <= 122u8)
+        || b == 45u8
+        || (b >= 48u8 && b <= 57u8)
+        || (b >= 65u8 && b <= 90u8)
+        || b == 95u8
+}
+
+priv fn all_id_bytes(raw: [u8]) -> bool {
+    let i: u64 = 0u64
+    while i < raw.len() {
+        if !is_id_byte(raw[i]) {
+            return false
+        }
+        i = i + 1u64
+    }
+    true
+}
+
+/// Streams a sanitized HTML element ID directly into `out` with a zero-allocation fast path.
+pub fn push_sanitized_id(mut out: std.bytes.Bytes, raw: str) {
+    let bs: [u8] = raw
+    let n = bs.len()
+    if n == 0u64 {
+        out.push_str("bui-id")
+        return
+    }
+    if all_id_bytes(bs) {
+        out.push_str(raw)
+        return
+    }
+    let before = out.len()
+    let i: u64 = 0u64
+    while i < n {
+        let b = bs[i]
+        if is_id_byte(b) {
+            out.push_byte(b)
+        }
+        i = i + 1u64
+    }
+    if out.len() == before {
+        out.push_str("bui-id")
+    }
+}
+
+/// Sanitizes an HTML element ID to ASCII alphanumerics plus `-` and `_`, falling back to `"bui-id"`.
+pub fn sanitize_id(raw: str) -> str {
+    let bs: [u8] = raw
+    let n = bs.len()
+    if n == 0u64 {
+        return "bui-id"
+    }
+    if all_id_bytes(bs) {
+        return raw.clone()
+    }
+    let out = std.bytes.Bytes.with_capacity(n)
+    let i: u64 = 0u64
+    while i < n {
+        let b = bs[i]
+        if is_id_byte(b) {
+            out.push_byte(b)
+        }
+        i = i + 1u64
+    }
+    if out.len() == 0u64 {
+        return "bui-id"
+    }
+    bytes_to_str(move out)
+}

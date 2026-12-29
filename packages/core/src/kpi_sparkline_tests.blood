@@ -1,0 +1,168 @@
+namespace bloodui.core
+
+test "render_sparkline_svg handles empty, single, flat, multi-point, and non-finite series" {
+    let empty_svg = render_sparkline_svg(SparklineProps {
+        points: [],
+        width: 120u64,
+        height: 32u64,
+        stroke_color: "var(--bui-accent)",
+        aria_label: "Revenue trend",
+    })
+    assert empty_svg.contains("class=\"bui-sparkline\"")
+    assert empty_svg.contains("role=\"img\"")
+    assert empty_svg.contains("aria-label=\"Revenue trend\"")
+    assert empty_svg.contains("viewBox=\"0 0 120 32\"")
+    assert empty_svg.contains("stroke-dasharray=\"3 3\"")
+    assert !empty_svg.contains("<polyline")
+
+    let one_svg = render_sparkline_svg(SparklineProps {
+        points: [42.0],
+        width: 100u64,
+        height: 40u64,
+        stroke_color: "#1D4ED8",
+    })
+    assert one_svg.contains("stroke=\"#1D4ED8\"")
+    assert one_svg.contains("points=\"2.0,20.0 98.0,20.0\"")
+
+    let flat_svg = render_sparkline_svg(SparklineProps {
+        points: [5.0, 5.0, 5.0],
+        width: 100u64,
+        height: 40u64,
+        stroke_color: "#f5a",
+    })
+    assert flat_svg.contains("stroke=\"#f5a\"")
+    assert flat_svg.contains("points=\"2.0,20.0 50.0,20.0 98.0,20.0\"")
+
+    let trend_svg = render_sparkline_svg(SparklineProps {
+        points: [0.0, 50.0, 100.0],
+        width: 104u64,
+        height: 44u64,
+        stroke_color: "var(--custom-accent_1)",
+    })
+    assert trend_svg.contains("stroke=\"var(--custom-accent_1)\"")
+    assert trend_svg.contains("points=\"2.0,42.0 52.0,22.0 102.0,2.0\"")
+
+    let nan_v = 0.0 / 0.0
+    let inf_v = 1.0 / 0.0
+    let ninf_v = -1.0 / 0.0
+    let weird_svg = render_sparkline_svg(SparklineProps {
+        points: [nan_v, inf_v, ninf_v, 10.0],
+        width: 100u64,
+        height: 40u64,
+    })
+    assert weird_svg.contains("<polyline")
+    assert !weird_svg.contains("NaN")
+    assert !weird_svg.contains("Inf")
+    assert !weird_svg.contains("inf")
+}
+
+test "render_sparkline_svg clamps dimensions and blocks XSS/CSS injection in stroke and aria_label" {
+    let clamped = render_sparkline_svg(SparklineProps {
+        points: [1.0, 2.0],
+        width: 2u64,
+        height: 99999u64,
+        stroke_color: "red\" onload=\"alert(1)",
+        aria_label: "Sales \"<script>alert(1)</script>",
+    })
+    assert clamped.contains("viewBox=\"0 0 16 4096\"")
+    assert clamped.contains("width=\"16\" height=\"4096\"")
+    assert clamped.contains("stroke=\"var(--bui-accent)\"")
+    assert !clamped.contains("onload=")
+    assert !clamped.contains("<script>")
+    assert clamped.contains("&lt;script&gt;")
+
+    assert is_safe_sparkline_stroke("#fff")
+    assert is_safe_sparkline_stroke("#1D4ED8")
+    assert is_safe_sparkline_stroke("var(--bui-accent)")
+    assert is_safe_sparkline_stroke("var(--gz-accent_2)")
+    assert !is_safe_sparkline_stroke("url(javascript:alert(1))")
+    assert !is_safe_sparkline_stroke("var(--x); background:red")
+    assert !is_safe_sparkline_stroke("var(--)")
+    assert !is_safe_sparkline_stroke("#12345")
+    assert !is_safe_sparkline_stroke("")
+}
+
+test "render_kpi_card escapes text, enforces unknown-never-zero, renders badge and sparkline" {
+    let unknown_card = render_kpi_card(KpiCardProps {
+        label: "Monthly Revenue",
+        value: "",
+    })
+    assert unknown_card.contains("<article class=\"bui-kpi\">")
+    assert unknown_card.contains("<span class=\"bui-kpi-label\">Monthly Revenue</span>")
+    assert unknown_card.contains("<div class=\"bui-kpi-value\">—</div>")
+    assert !unknown_card.contains("<div class=\"bui-kpi-value\">0</div>")
+    assert !unknown_card.contains("bui-badge")
+
+    let ws_unknown = render_kpi_card(KpiCardProps {
+        label: "Latency",
+        value: "   ",
+        unknown_label: "N/A",
+    })
+    assert ws_unknown.contains("<div class=\"bui-kpi-value\">N/A</div>")
+
+    let full_card = render_kpi_card(KpiCardProps {
+        label: "Active Seats <beta>",
+        value: "1,284",
+        delta: "+12.4%",
+        delta_tone: .Success,
+        sparkline: .Some(SparklineProps {
+            points: [10.0, 20.0, 35.0],
+            width: 120u64,
+            height: 36u64,
+            stroke_color: "var(--bui-success)",
+            aria_label: "Active seats trend",
+        }),
+    })
+    assert full_card.contains("Active Seats &lt;beta&gt;")
+    assert full_card.contains("<span class=\"bui-badge\" data-tone=\"success\">+12.4%</span>")
+    assert full_card.contains("<div class=\"bui-kpi-value\">1,284</div>")
+    assert full_card.contains("class=\"bui-sparkline\"")
+    assert full_card.contains("aria-label=\"Active seats trend\"")
+
+    let pre_svg = render_sparkline_svg(SparklineProps { points: [1.0, 3.0, 2.0] })
+    let with_pre = render_kpi_card(KpiCardProps {
+        label: "Uptime",
+        value: "99.98%",
+        sparkline_svg: pre_svg,
+    })
+    assert with_pre.contains("class=\"bui-sparkline\"")
+
+    let hostile = render_kpi_card(KpiCardProps {
+        label: "<script>x</script>",
+        value: "<img src=x onerror=1>",
+        delta: "<b>+1</b>",
+        delta_tone: .Danger,
+        sparkline_svg: "<svg onload=\"alert(1)\"><script>alert(1)</script></svg>",
+    })
+    assert !hostile.contains("<script>")
+    assert !hostile.contains("onload=")
+    assert !hostile.contains("<img")
+    assert hostile.contains("&lt;script&gt;x&lt;/script&gt;")
+    assert hostile.contains("&lt;img src=x onerror=1&gt;")
+    assert hostile.contains("data-tone=\"danger\"")
+}
+
+test "render_kpi_card blocks slash/spaced event handlers, data/use/animate XSS, and multi-close SVG smuggling" {
+    let payloads: Vec<str> = [
+        "<svg /onload=alert(1)></svg>",
+        "<svg onload =alert(1)></svg>",
+        "<svg id=\"x\"onload=alert(1)></svg>",
+        "<svg ><use href=\"data:image/svg+xml,x\"/></svg>",
+        "<svg ><animate onbegin=alert(1)/></svg>",
+        "<svg ><style>body{display:none}</style></svg>",
+        "<svg ><a href=\"&#x6a;avascript:alert(1)\"></a></svg>",
+        "<svg ></svg><img src=x onerror=1></svg>",
+    ]
+    let i: u64 = 0u64
+    while i < payloads.len() {
+        let html = render_kpi_card(KpiCardProps {
+            label: "Metric",
+            value: "42",
+            sparkline_svg: payloads[i].clone(),
+        })
+        assert !html.contains("<svg")
+        assert !html.contains("alert(1)")
+        assert !html.contains("<img")
+        i = i + 1u64
+    }
+}

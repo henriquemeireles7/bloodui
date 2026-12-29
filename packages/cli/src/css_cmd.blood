@@ -1,0 +1,171 @@
+namespace bloodui.cli
+
+/// Canonical list of all 7 built-in presets for CLI help and error messages.
+pub const ALL_PRESETS_LIST: str = "paper|obsidian|forest|amber|terracotta|coral|cobalt"
+
+/// JSON summary printed by `bloodui css --out <file.css>`.
+@derive(std.Json, Eq, Show)
+pub struct CssWriteReport {
+    pub out: str
+    pub preset: str
+    pub prefix: str
+    pub vars_only: bool
+    pub bytes: u64
+    pub unchanged: bool
+}
+
+/// JSON summary printed by `bloodui css --json` when `--out` is omitted.
+@derive(std.Json, Eq, Show)
+pub struct CssStdoutReport {
+    pub preset: str
+    pub prefix: str
+    pub vars_only: bool
+    pub bytes: u64
+    pub css: str
+}
+
+priv struct CssFlags {
+    pub preset: str = "paper"
+    pub prefix: str = "bui"
+    pub vars_only: bool = false
+    pub out_path: str = ""
+    pub json: bool = false
+}
+
+/// Returns the canonical lowercase preset identifier string for `id`.
+pub fn preset_canonical_name(id: bloodui.themes.ThemePresetId) -> str {
+    match id {
+        .Paper => "paper"
+        .Obsidian => "obsidian"
+        .Forest => "forest"
+        .Amber => "amber"
+        .Terracotta => "terracotta"
+        .Coral => "coral"
+        .Cobalt => "cobalt"
+    }
+}
+
+priv fn apply_css_value_flag(mut f: CssFlags, flag: str, val: str) -> Result<(), str> {
+    match flag {
+        "--preset" => { f.preset = val.clone(); .Ok(()) }
+        "--prefix" => { f.prefix = val.clone(); .Ok(()) }
+        "--out" => {
+            if val.is_empty() {
+                return .Err("--out requires a non-empty file path")
+            }
+            f.out_path = val.clone()
+            .Ok(())
+        }
+        _ => .Err("unexpected argument '${flag}'")
+    }
+}
+
+priv fn parse_css_flags(args: [str]) -> Result<CssFlags, str> {
+    let f = CssFlags {}
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a = args[i]
+        if a == "--vars-only" {
+            f.vars_only = true
+            i = i + 1u64
+            continue
+        }
+        if a == "--json" {
+            f.json = true
+            i = i + 1u64
+            continue
+        }
+        if a == "--preset" || a == "--prefix" || a == "--out" {
+            if i + 1u64 >= args.len() {
+                return .Err("missing value for '${a}'")
+            }
+            match apply_css_value_flag(mut f, a, args[i + 1u64]) {
+                .Ok(_) => { i = i + 2u64 }
+                .Err(e) => { return .Err(e) }
+            }
+            continue
+        }
+        return .Err("unexpected argument '${a}'")
+    }
+    .Ok(f)
+}
+
+priv fn file_bytes_equal(path: str, expected: [u8]) -> bool needs { std.sys.Fs } {
+    let buf = std.bytes.Bytes.with_capacity(expected.len())
+    let ok = try {
+        std.sys.Fs.read_into(path, mut buf)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    ok && buf.view_of() == expected
+}
+
+/// Writes `css` to `out_path` atomically, creating parent directories and skipping disk writes
+/// when an existing file at `out_path` is already byte-identical. Returns `true` when unchanged.
+pub fn write_css_bundle_file(out_path: str, css: str) -> Result<bool, str> needs { std.sys.Fs } {
+    let bytes: [u8] = css
+    if file_bytes_equal(out_path, bytes) {
+        return .Ok(true)
+    }
+    let parent = parent_dir_of(out_path)
+    if !parent.is_empty() {
+        try {
+            std.sys.Fs.make_dir_all(parent)?
+        } catch {
+            std.sys.IoError { .. } => { return .Err("failed to create parent directory '${parent}'") }
+        }
+    }
+    try {
+        std.sys.Fs.write_atomic(out_path, bytes)?
+    } catch {
+        std.sys.IoError { .. } => { return .Err("failed to write '${out_path}'") }
+    }
+    .Ok(false)
+}
+
+/// Implements `bloodui css [--preset paper|obsidian|forest|amber|terracotta|coral|cobalt] [--prefix bui] [--vars-only] [--out <file.css>] [--json]`.
+pub fn cmd_css(args: [str]) -> (u8, str, str) needs { std.sys.Fs } {
+    if has_help_flag(args) {
+        return (0u8, subcommand_help_text("css"), "")
+    }
+    let flags = match parse_css_flags(args) {
+        .Ok(f) => f
+        .Err(e) => { return (2u8, "", "bloodui css: ${e}") }
+    }
+    let preset = match parse_preset_arg(flags.preset) {
+        .Some(p) => p
+        .None => { return (2u8, "", "bloodui css: unknown preset '${flags.preset}' (expected ${ALL_PRESETS_LIST})") }
+    }
+    if !bloodui.themes.is_valid_css_prefix(flags.prefix) {
+        return (2u8, "", "bloodui css: invalid --prefix '${flags.prefix}' (expected ASCII [a-z][a-z0-9-]*, max 32 chars)")
+    }
+    let preset_name = preset_canonical_name(preset)
+    let css = bloodui.themes.emit_static_css_bundle(preset, flags.prefix, flags.vars_only)
+    if !flags.out_path.is_empty() {
+        let unchanged = match write_css_bundle_file(flags.out_path, css) {
+            .Ok(u) => u
+            .Err(e) => { return (1u8, "", "bloodui css: ${e}") }
+        }
+        let rep = CssWriteReport {
+            out: flags.out_path.clone(),
+            preset: preset_name,
+            prefix: flags.prefix.clone(),
+            vars_only: flags.vars_only,
+            bytes: css.len(),
+            unchanged: unchanged,
+        }
+        return (0u8, std.json.encode(rep), "")
+    }
+    if flags.json {
+        let rep = CssStdoutReport {
+            preset: preset_name,
+            prefix: flags.prefix.clone(),
+            vars_only: flags.vars_only,
+            bytes: css.len(),
+            css: css,
+        }
+        return (0u8, std.json.encode(rep), "")
+    }
+    (0u8, css, "")
+}

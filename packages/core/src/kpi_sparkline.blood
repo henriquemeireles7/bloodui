@@ -1,0 +1,434 @@
+namespace bloodui.core
+
+/// Configuration properties for `render_sparkline_svg`.
+@derive(Show)
+pub struct SparklineProps {
+    pub points: Vec<f64> = []
+    pub width: u64 = 160u64
+    pub height: u64 = 40u64
+    pub stroke_color: str = "var(--bui-accent)"
+    pub aria_label: str = "Trend sparkline"
+}
+
+/// Configuration properties for `render_kpi_card`.
+@derive(Show)
+pub struct KpiCardProps {
+    pub label: str = ""
+    pub value: str = ""
+    pub unknown_label: str = ""
+    pub delta: str = ""
+    pub delta_tone: Tone = .Neutral
+    pub sparkline: Option<SparklineProps> = .None
+    pub sparkline_svg: str = ""
+}
+
+@inline(always)
+priv fn kpi_is_hex_digit(b: u8) -> bool {
+    (b >= 48u8 && b <= 57u8)
+        || (b >= 65u8 && b <= 70u8)
+        || (b >= 97u8 && b <= 102u8)
+}
+
+@inline(always)
+priv fn kpi_is_var_ident_byte(b: u8) -> bool {
+    (b >= 48u8 && b <= 57u8)
+        || (b >= 65u8 && b <= 90u8)
+        || (b >= 97u8 && b <= 122u8)
+        || b == 45u8
+        || b == 95u8
+}
+
+/// Returns true when `color` is a strictly safe `#RGB`, `#RRGGBB`, or `var(--name)` stroke value.
+pub fn is_safe_sparkline_stroke(color: str) -> bool {
+    let raw: [u8] = color
+    let n = raw.len()
+    if (n == 4u64 || n == 7u64) && raw[0u64] == 35u8 {
+        let i: u64 = 1u64
+        while i < n {
+            if !kpi_is_hex_digit(raw[i]) {
+                return false
+            }
+            i = i + 1u64
+        }
+        return true
+    }
+    if n > 8u64 && n <= 48u64 && raw[n - 1u64] == 41u8 && color.starts_with("var(--") {
+        let i: u64 = 6u64
+        while i < n - 1u64 {
+            if !kpi_is_var_ident_byte(raw[i]) {
+                return false
+            }
+            i = i + 1u64
+        }
+        return true
+    }
+    false
+}
+
+priv fn clamp_sparkline_dim(val: u64, lo: u64, hi: u64) -> u64 {
+    if val < lo {
+        lo
+    } else if val > hi {
+        hi
+    } else {
+        val
+    }
+}
+
+@inline(always)
+priv fn finite_or_zero(v: f64) -> f64 {
+    if std.f64.is_finite(v) { v } else { 0.0 }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn write_fixed1_u64_buf(mut buf: [u8; 256], start: u64, tenths: u64) -> u64 {
+    let pos = start
+    let whole = tenths / 10u64
+    if whole < 10u64 {
+        buf[pos] = 48u8 + whole.to_u8()
+        pos = pos + 1u64
+    } else if whole < 100u64 {
+        buf[pos] = 48u8 + (whole / 10u64).to_u8()
+        buf[pos + 1u64] = 48u8 + (whole % 10u64).to_u8()
+        pos = pos + 2u64
+    } else if whole < 1000u64 {
+        buf[pos] = 48u8 + (whole / 100u64).to_u8()
+        buf[pos + 1u64] = 48u8 + ((whole / 10u64) % 10u64).to_u8()
+        buf[pos + 2u64] = 48u8 + (whole % 10u64).to_u8()
+        pos = pos + 3u64
+    } else {
+        let d = whole % 10000u64
+        buf[pos] = 48u8 + (d / 1000u64).to_u8()
+        buf[pos + 1u64] = 48u8 + ((d / 100u64) % 10u64).to_u8()
+        buf[pos + 2u64] = 48u8 + ((d / 10u64) % 10u64).to_u8()
+        buf[pos + 3u64] = 48u8 + (d % 10u64).to_u8()
+        pos = pos + 4u64
+    }
+    buf[pos] = 46u8
+    buf[pos + 1u64] = 48u8 + (tenths % 10u64).to_u8()
+    pos + 2u64
+}
+
+@inline(always)
+priv fn f64_to_clamped_tenths(v: f64) -> u64 {
+    if v <= 0.0 || !std.f64.is_finite(v) {
+        return 0u64
+    }
+    if v >= 9999.0 {
+        return 99990u64
+    }
+    (v * 10.0 + 0.5).to_u64()
+}
+
+@inline(always)
+priv fn write_coord_pair_tenths(mut buf: [u8; 256], start: u64, sep: bool, xt: u64, yt: u64) -> u64 {
+    let pos = start
+    if sep {
+        buf[pos] = 32u8
+        pos = pos + 1u64
+    }
+    pos = write_fixed1_u64_buf(mut buf, pos, xt)
+    buf[pos] = 44u8
+    pos = pos + 1u64
+    write_fixed1_u64_buf(mut buf, pos, yt)
+}
+
+priv fn sparkline_bounds(points: [f64]) -> (f64, f64, bool) {
+    let p0 = points[0u64]
+    let all_finite = std.f64.is_finite(p0)
+    let first = if all_finite { p0 } else { 0.0 }
+    let min_v = first
+    let max_v = first
+    let i: u64 = 1u64
+    while i < points.len() {
+        let raw_v = points[i]
+        let fin = std.f64.is_finite(raw_v)
+        if !fin {
+            all_finite = false
+        }
+        let v = if fin { raw_v } else { 0.0 }
+        if v < min_v {
+            min_v = v
+        }
+        if v > max_v {
+            max_v = v
+        }
+        i = i + 1u64
+    }
+    (min_v, max_v, all_finite)
+}
+
+priv fn push_sparkline_points(
+    mut out: std.bytes.Bytes,
+    points: [f64],
+    pad: f64,
+    wf: f64,
+    hf: f64,
+    mid_y: f64,
+) {
+    let buf: [u8; 256] = [0u8; 256]
+    let pos: u64 = 0u64
+    let n = points.len()
+    let mid_yt = f64_to_clamped_tenths(mid_y)
+    if n == 1u64 {
+        pos = write_coord_pair_tenths(mut buf, pos, false, f64_to_clamped_tenths(pad), mid_yt)
+        pos = write_coord_pair_tenths(mut buf, pos, true, f64_to_clamped_tenths(pad + wf), mid_yt)
+        out.push_bytes(buf[0u64..pos])
+        return
+    }
+    let bounds = sparkline_bounds(points)
+    let span = bounds.1 - bounds.0
+    let all_finite = bounds.2
+    let x_step10 = (wf * 10.0) / (n - 1u64).to_f64()
+    let y_scale10 = if span == 0.0 { 0.0 } else { (hf * 10.0) / span }
+    let pad10 = pad * 10.0 + 0.5
+    let i: u64 = 0u64
+    let x10 = pad10
+    while i < n {
+        if pos > 238u64 {
+            out.push_bytes(buf[0u64..pos])
+            pos = 0u64
+        }
+        let yt = if span == 0.0 {
+            mid_yt
+        } else {
+            let v = if all_finite { points[i] } else { finite_or_zero(points[i]) }
+            (pad10 + (bounds.1 - v) * y_scale10).to_u64()
+        }
+        pos = write_coord_pair_tenths(mut buf, pos, i > 0u64, x10.to_u64(), yt)
+        x10 = x10 + x_step10
+        i = i + 1u64
+    }
+    if pos > 0u64 {
+        out.push_bytes(buf[0u64..pos])
+    }
+}
+
+priv fn push_sparkline_empty_line(mut out: std.bytes.Bytes, stroke: str, w: u64, mid_y: f64, pad: f64) {
+    let buf: [u8; 256] = [0u8; 256]
+    let p1 = write_fixed1_u64_buf(mut buf, 0u64, f64_to_clamped_tenths(mid_y))
+    let p2 = write_fixed1_u64_buf(mut buf, 16u64, f64_to_clamped_tenths(w.to_f64() - pad))
+    out.push_str("<line x1=\"2.0\" y1=\"")
+    out.push_bytes(buf[0u64..p1])
+    out.push_str("\" x2=\"")
+    out.push_bytes(buf[16u64..p2])
+    out.push_str("\" y2=\"")
+    out.push_bytes(buf[0u64..p1])
+    out.push_str("\" stroke=\"")
+    out.push_str(stroke)
+    out.push_str("\" stroke-width=\"1.5\" stroke-dasharray=\"3 3\" opacity=\"0.55\"/></svg>")
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn write_dim_u64(mut buf: [u8; 16], start: u64, v: u64) -> u64 {
+    if v < 10u64 {
+        buf[start] = 48u8 + v.to_u8()
+        return start + 1u64
+    }
+    if v < 100u64 {
+        buf[start] = 48u8 + (v / 10u64).to_u8()
+        buf[start + 1u64] = 48u8 + (v % 10u64).to_u8()
+        return start + 2u64
+    }
+    if v < 1000u64 {
+        buf[start] = 48u8 + (v / 100u64).to_u8()
+        buf[start + 1u64] = 48u8 + ((v / 10u64) % 10u64).to_u8()
+        buf[start + 2u64] = 48u8 + (v % 10u64).to_u8()
+        return start + 3u64
+    }
+    let d = v % 10000u64
+    buf[start] = 48u8 + (d / 1000u64).to_u8()
+    buf[start + 1u64] = 48u8 + ((d / 100u64) % 10u64).to_u8()
+    buf[start + 2u64] = 48u8 + ((d / 10u64) % 10u64).to_u8()
+    buf[start + 3u64] = 48u8 + (d % 10u64).to_u8()
+    start + 4u64
+}
+
+priv fn push_sparkline_svg_into(mut out: std.bytes.Bytes, props: SparklineProps) {
+    let w = clamp_sparkline_dim(props.width, 16u64, 4096u64)
+    let h = clamp_sparkline_dim(props.height, 12u64, 4096u64)
+    let stroke = if is_safe_sparkline_stroke(props.stroke_color) {
+        props.stroke_color
+    } else {
+        "var(--bui-accent)"
+    }
+    let aria = if props.aria_label.is_empty() { "Trend sparkline" } else { props.aria_label }
+    let dbuf: [u8; 16] = [0u8; 16]
+    let w_end = write_dim_u64(mut dbuf, 0u64, w)
+    let h_end = write_dim_u64(mut dbuf, 8u64, h)
+    let wb = dbuf[0u64..w_end]
+    let hb = dbuf[8u64..h_end]
+    out.push_str("<svg class=\"bui-sparkline\" role=\"img\" aria-label=\"")
+    push_escaped_attr(mut out, aria)
+    out.push_str("\" viewBox=\"0 0 ")
+    out.push_bytes(wb)
+    out.push_byte(32u8)
+    out.push_bytes(hb)
+    out.push_str("\" width=\"")
+    out.push_bytes(wb)
+    out.push_str("\" height=\"")
+    out.push_bytes(hb)
+    out.push_str("\" fill=\"none\" xmlns=\"http://www.w3.org/2000/svg\">")
+
+    let pad = 2.0
+    let wf = w.to_f64() - pad * 2.0
+    let hf = h.to_f64() - pad * 2.0
+    let mid_y = h.to_f64() * 0.5
+    if props.points.len() == 0u64 {
+        push_sparkline_empty_line(mut out, stroke, w, mid_y, pad)
+        return
+    }
+    out.push_str("<polyline fill=\"none\" stroke=\"")
+    out.push_str(stroke)
+    out.push_str("\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" points=\"")
+    push_sparkline_points(mut out, props.points.view_of(), pad, wf, hf, mid_y)
+    out.push_str("\"/></svg>")
+}
+
+/// Renders a responsive, XSS-safe inline SVG sparkline with clamped dimensions,
+/// validated stroke color, non-finite value handling, and zero-allocation fixed-1 formatting.
+pub fn render_sparkline_svg(props: SparklineProps) -> str {
+    let cap = 256u64 + props.aria_label.len() + props.points.len() * 14u64
+    let out = std.bytes.Bytes.with_capacity(cap)
+    push_sparkline_svg_into(mut out, props)
+    bytes_to_str(move out)
+}
+
+priv fn is_forbidden_svg_tag_at(raw: [u8], i: u64, n: u64) -> bool {
+    if i + 6u64 < n && matches_icase_at(raw, i, "</svg>") {
+        return true
+    }
+    matches_icase_at(raw, i, "<script")
+        || matches_icase_at(raw, i, "<foreignobject")
+        || matches_icase_at(raw, i, "<iframe")
+        || matches_icase_at(raw, i, "<object")
+        || matches_icase_at(raw, i, "<embed")
+        || matches_icase_at(raw, i, "<use")
+        || matches_icase_at(raw, i, "<style")
+        || matches_icase_at(raw, i, "<animate")
+        || matches_icase_at(raw, i, "<set")
+        || matches_icase_at(raw, i, "<handler")
+        || matches_icase_at(raw, i, "<meta")
+        || matches_icase_at(raw, i, "<link")
+}
+
+@inline(always)
+priv fn is_svg_attr_boundary(b: u8) -> bool {
+    b <= 32u8 || b == 47u8 || b == 34u8 || b == 39u8
+}
+
+priv fn is_svg_event_attr_at(raw: [u8], i: u64, n: u64) -> bool {
+    if i == 0u64 || !is_svg_attr_boundary(raw[i - 1u64]) || i + 2u64 >= n {
+        return false
+    }
+    if ascii_lower(raw[i + 1u64]) != 110u8 {
+        return false
+    }
+    let k = i + 2u64
+    while k < n && ascii_lower(raw[k]) >= 97u8 && ascii_lower(raw[k]) <= 122u8 {
+        k = k + 1u64
+    }
+    if k == i + 2u64 {
+        return false
+    }
+    while k < n && raw[k] <= 32u8 {
+        k = k + 1u64
+    }
+    k < n && raw[k] == 61u8
+}
+
+priv fn is_forbidden_svg_scheme_at(raw: [u8], i: u64, lo: u8) -> bool {
+    (lo == 106u8 && matches_icase_at(raw, i, "javascript:"))
+        || (lo == 100u8 && matches_icase_at(raw, i, "data:"))
+        || (lo == 118u8 && matches_icase_at(raw, i, "vbscript:"))
+}
+
+priv fn has_forbidden_svg_token(raw: [u8]) -> bool {
+    let n = raw.len()
+    let i: u64 = 0u64
+    while i < n {
+        let lo = ascii_lower(raw[i])
+        if lo == 60u8 && is_forbidden_svg_tag_at(raw, i, n) {
+            return true
+        }
+        if lo == 38u8 && i + 1u64 < n && raw[i + 1u64] == 35u8 {
+            return true
+        }
+        if is_forbidden_svg_scheme_at(raw, i, lo) {
+            return true
+        }
+        if lo == 111u8 && is_svg_event_attr_at(raw, i, n) {
+            return true
+        }
+        i = i + 1u64
+    }
+    false
+}
+
+priv fn is_safe_inline_sparkline_svg(svg: str) -> bool {
+    let raw: [u8] = svg
+    let n = raw.len()
+    if n < 12u64 {
+        return false
+    }
+    let start_pat: [u8] = "<svg "
+    let end_pat: [u8] = "</svg>"
+    if !matches_icase_at(raw, 0u64, start_pat) || !matches_icase_at(raw, n - 6u64, end_pat) {
+        return false
+    }
+    !has_forbidden_svg_token(raw)
+}
+
+priv fn is_blank_ascii(s: str) -> bool {
+    let raw: [u8] = s
+    let i: u64 = 0u64
+    while i < raw.len() {
+        if raw[i] > 32u8 {
+            return false
+        }
+        i = i + 1u64
+    }
+    true
+}
+
+/// Renders an accessible `<article class="bui-kpi">` metric card with escaped label/value,
+/// "unknown never zero" fallback (`—`) when value is empty, optional delta badge, and optional sparkline.
+pub fn render_kpi_card(props: KpiCardProps) -> str {
+    let val_is_empty = is_blank_ascii(props.value)
+    let fallback_val = if val_is_empty { unknown_text(props.unknown_label) } else { "" }
+    let has_safe_svg = match props.sparkline {
+        .Some(_) => false
+        .None => !props.sparkline_svg.is_empty() && is_safe_inline_sparkline_svg(props.sparkline_svg)
+    }
+    let extra_cap = match props.sparkline {
+        .Some(sp) => 256u64 + sp.points.len() * 14u64
+        .None => if has_safe_svg { props.sparkline_svg.len() } else { 0u64 }
+    }
+    let cap = 224u64 + props.label.len() + props.value.len() + props.delta.len() + extra_cap
+    let out = std.bytes.Bytes.with_capacity(cap)
+    out.push_str("<article class=\"bui-kpi\"><div class=\"bui-kpi-head\"><span class=\"bui-kpi-label\">")
+    push_escaped_html(mut out, props.label)
+    out.push_str("</span>")
+    if !props.delta.is_empty() {
+        push_badge_into(mut out, props.delta, props.delta_tone)
+    }
+    out.push_str("</div><div class=\"bui-kpi-value\">")
+    if val_is_empty {
+        push_escaped_html(mut out, fallback_val)
+    } else {
+        push_escaped_html(mut out, props.value)
+    }
+    out.push_str("</div>")
+    match props.sparkline {
+        .Some(sp) => push_sparkline_svg_into(mut out, sp)
+        .None => {
+            if has_safe_svg {
+                out.push_str(props.sparkline_svg)
+            }
+        }
+    }
+    out.push_str("</article>")
+    bytes_to_str(move out)
+}

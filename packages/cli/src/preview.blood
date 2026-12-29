@@ -1,0 +1,242 @@
+namespace bloodui.cli
+
+/// JSON summary printed by `bloodui preview --out <dir>`.
+@derive(std.Json, Eq, Show)
+pub struct PreviewWriteReport {
+    pub out_dir: str
+    pub preset: str
+    pub theme: str
+    pub files: Vec<str>
+}
+
+priv fn write_one_preview(out_dir: str, name: str, content: str, mut written: Vec<str>) -> Result<(), str> needs { std.sys.Fs } {
+    let dest = std.path.join(out_dir, name)
+    try {
+        std.sys.write_text(dest, content)?
+    } catch {
+        std.sys.IoError { .. } => { return .Err("failed to write '${dest}'") }
+    }
+    written.push(name.clone())
+    .Ok(())
+}
+
+/// Writes all 8 rendered preview files into `out_dir` without cloning page bodies.
+pub fn write_preview_site(
+    out_dir: str,
+    preset_name: str,
+    theme_name: str,
+    site: PreviewSite,
+) -> Result<PreviewWriteReport, str> needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.make_dir_all(out_dir)?
+    } catch {
+        std.sys.IoError { .. } => { return .Err("failed to create '${out_dir}'") }
+    }
+    let files = Vec.with_capacity<str>(8u64)
+    if write_one_preview(out_dir, "index.html", site.index_html, mut files) is .Err(e) { return .Err(e) }
+    if write_one_preview(out_dir, "components.html", site.components_html, mut files) is .Err(e) { return .Err(e) }
+    if write_one_preview(out_dir, "docs.html", site.docs_html, mut files) is .Err(e) { return .Err(e) }
+    if write_one_preview(out_dir, "changelog.html", site.changelog_html, mut files) is .Err(e) { return .Err(e) }
+    if write_one_preview(out_dir, "playground.html", site.playground_html, mut files) is .Err(e) { return .Err(e) }
+    if write_one_preview(out_dir, "sitemap.xml", site.sitemap_xml, mut files) is .Err(e) { return .Err(e) }
+    if write_one_preview(out_dir, "robots.txt", site.robots_txt, mut files) is .Err(e) { return .Err(e) }
+    if write_one_preview(out_dir, "llms.txt", site.llms_txt, mut files) is .Err(e) { return .Err(e) }
+    .Ok(PreviewWriteReport {
+        out_dir: out_dir.clone(),
+        preset: preset_name.clone(),
+        theme: theme_name.clone(),
+        files: files,
+    })
+}
+
+/// Binds `127.0.0.1:<port>` and serves preview routes via `bloodkit.http`. When `max_requests > 0`, stops after serving that many requests.
+pub fn serve_preview_loopback(port: u16, site: PreviewSite, max_requests: u64) -> Result<u16, str> needs { std.sys.Net, std.sys.Clock } {
+    let listener = try {
+        std.sys.Net.listen(
+            std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr { addr: 0x7f00_0001u32 }, port: port },
+            std.sys.ListenOptions { backlog: 512i32 },
+        )?
+    } catch {
+        std.sys.IoError { .. } => { return .Err("failed to bind 127.0.0.1:${port}") }
+    }
+    defer std.sys.Net.close_quiet(move listener)
+    let bound_port = try { std.sys.Net.local_port(listener)? } catch { std.sys.IoError { .. } => port }
+    let _ = provide { std.sys.Poll.Live } {
+        serve_preview_kit(listener, site, PreviewServerConfig { max_requests: max_requests })
+    }
+    .Ok(bound_port)
+}
+
+priv struct PreviewFlags {
+    pub out_dir: str = ""
+    pub serve: bool = false
+    pub port: u16 = 4321u16
+    pub preset: str = "paper"
+    pub theme: str = "light"
+    pub max_requests: u64 = 0u64
+}
+
+priv fn parse_port_flag(raw: str) -> Result<u16, str> {
+    match parse_u64_strict(raw) {
+        .Some(p) => if p > 65535u64 { .Err("port out of range: ${raw}") } else { .Ok(p.to_u16()) }
+        .None => .Err("invalid port: ${raw}")
+    }
+}
+
+priv fn parse_max_requests_flag(raw: str) -> Result<u64, str> {
+    match parse_u64_strict(raw) {
+        .Some(m) => .Ok(m)
+        .None => .Err("invalid --max-requests: ${raw}")
+    }
+}
+
+priv fn is_preview_value_flag(a: str) -> bool {
+    a == "--out" || a == "--preset" || a == "--theme" || a == "--port" || a == "--max-requests"
+}
+
+priv fn apply_preview_flag_value(mut f: PreviewFlags, flag: str, val: str) -> Result<(), str> {
+    match flag {
+        "--out" => { f.out_dir = val.clone(); .Ok(()) }
+        "--preset" => { f.preset = val.clone(); .Ok(()) }
+        "--theme" => { f.theme = val.clone(); .Ok(()) }
+        "--port" => match parse_port_flag(val) {
+            .Ok(p) => { f.port = p; .Ok(()) }
+            .Err(e) => .Err(e)
+        }
+        "--max-requests" => match parse_max_requests_flag(val) {
+            .Ok(m) => { f.max_requests = m; .Ok(()) }
+            .Err(e) => .Err(e)
+        }
+        _ => .Err("unexpected argument '${flag}'")
+    }
+}
+
+priv fn parse_preview_flags(args: [str]) -> Result<PreviewFlags, str> {
+    let f = PreviewFlags {}
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a = args[i]
+        if a == "--serve" {
+            f.serve = true
+            i = i + 1u64
+            continue
+        }
+        if !is_preview_value_flag(a) || i + 1u64 >= args.len() {
+            return .Err("unexpected argument '${a}'")
+        }
+        match apply_preview_flag_value(mut f, a, args[i + 1u64]) {
+            .Ok(_) => { i = i + 2u64 }
+            .Err(e) => { return .Err(e) }
+        }
+    }
+    .Ok(f)
+}
+
+/// JSON summary printed by `bloodui playground --out <file.html>`.
+@derive(std.Json, Eq, Show)
+pub struct PlaygroundWriteReport {
+    pub out: str
+    pub preset: str
+    pub theme: str
+    pub bytes: u64
+    pub wasm_raw_bytes: u64
+    pub wasm_gzip_bytes: u64
+}
+
+priv fn parent_dir_of(path: str) -> str {
+    let raw: [u8] = path
+    let n = raw.len()
+    let i = n
+    while i > 0u64 {
+        i = i - 1u64
+        if raw[i] == 47u8 {
+            if i == 0u64 {
+                return "/"
+            }
+            return path[0u64..i].clone()
+        }
+    }
+    ""
+}
+
+/// Implements `bloodui playground --out <file.html> [--preset paper|obsidian|forest] [--theme light|dark]`.
+pub fn cmd_playground(args: [str]) -> (u8, str, str) needs { std.sys.Fs } {
+    if has_help_flag(args) {
+        return (0u8, subcommand_help_text("playground"), "")
+    }
+    let flags = match parse_preview_flags(args) {
+        .Ok(f) => f
+        .Err(e) => { return (2u8, "", "bloodui playground: ${e}") }
+    }
+    if flags.serve {
+        return (2u8, "", "bloodui playground: --serve is not supported (use 'bloodui preview --serve' for /playground)")
+    }
+    if flags.out_dir.is_empty() {
+        return (2u8, "", "bloodui playground: pass --out <file.html>")
+    }
+    let preset = match parse_preset_arg(flags.preset) {
+        .Some(p) => p
+        .None => { return (2u8, "", "bloodui playground: unknown preset '${flags.preset}' (expected paper|obsidian|forest)") }
+    }
+    let mode = match parse_theme_mode_arg(flags.theme) {
+        .Some(m) => m
+        .None => { return (2u8, "", "bloodui playground: unknown theme '${flags.theme}' (expected light|dark)") }
+    }
+    let parent = parent_dir_of(flags.out_dir)
+    if !parent.is_empty() {
+        try {
+            std.sys.Fs.make_dir_all(parent)?
+        } catch {
+            std.sys.IoError { .. } => { return (1u8, "", "bloodui playground: failed to create parent directory '${parent}'") }
+        }
+    }
+    let html = bloodui.site.render_embedded_offline_playground(preset, mode)
+    try {
+        std.sys.write_text(flags.out_dir, html)?
+    } catch {
+        std.sys.IoError { .. } => { return (1u8, "", "bloodui playground: failed to write '${flags.out_dir}'") }
+    }
+    let rep = PlaygroundWriteReport {
+        out: flags.out_dir.clone(),
+        preset: flags.preset.clone(),
+        theme: flags.theme.clone(),
+        bytes: html.len(),
+        wasm_raw_bytes: bloodui.site.WASM_RAW_BYTES,
+        wasm_gzip_bytes: bloodui.site.WASM_GZIP_BYTES,
+    }
+    (0u8, std.json.encode(rep), "")
+}
+
+/// Implements `bloodui preview --out <dir>` and `bloodui preview --serve [--port 4321]`.
+pub fn cmd_preview(args: [str]) -> (u8, str, str) needs { std.sys.Fs, std.sys.Net, std.sys.Clock } {
+    if has_help_flag(args) {
+        return (0u8, subcommand_help_text("preview"), "")
+    }
+    let flags = match parse_preview_flags(args) {
+        .Ok(f) => f
+        .Err(e) => { return (2u8, "", "bloodui preview: ${e}") }
+    }
+    if !flags.serve && flags.out_dir.is_empty() {
+        return (2u8, "", "bloodui preview: pass --out <dir> or --serve")
+    }
+    let preset = match parse_preset_arg(flags.preset) {
+        .Some(p) => p
+        .None => { return (2u8, "", "bloodui preview: unknown preset '${flags.preset}' (expected paper|obsidian|forest)") }
+    }
+    let mode = match parse_theme_mode_arg(flags.theme) {
+        .Some(m) => m
+        .None => { return (2u8, "", "bloodui preview: unknown theme '${flags.theme}' (expected light|dark)") }
+    }
+    let site = build_preview_site(preset, mode)
+    if flags.serve {
+        match serve_preview_loopback(flags.port, site, flags.max_requests) {
+            .Ok(p) => (0u8, "{\"served\":true,\"host\":\"127.0.0.1\",\"port\":${p},\"server\":\"kit\"}", "")
+            .Err(e) => (1u8, "", "bloodui preview: ${e}")
+        }
+    } else {
+        match write_preview_site(flags.out_dir, flags.preset, flags.theme, site) {
+            .Ok(rep) => (0u8, std.json.encode(rep), "")
+            .Err(e) => (1u8, "", "bloodui preview: ${e}")
+        }
+    }
+}

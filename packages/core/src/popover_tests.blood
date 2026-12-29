@@ -1,0 +1,269 @@
+namespace bloodui.core
+
+priv fn approx_eq(a: f64, b: f64) -> bool {
+    let diff = a - b
+    let mag = if diff < 0.0 { -diff } else { diff }
+    mag <= 1e-6
+}
+
+test "popover placement_attr and flip_placement cover all 10 placements" {
+    assert placement_attr(.BottomStart) == "bottom-start"
+    assert placement_attr(.BottomCenter) == "bottom-center"
+    assert placement_attr(.BottomEnd) == "bottom-end"
+    assert placement_attr(.TopStart) == "top-start"
+    assert placement_attr(.TopCenter) == "top-center"
+    assert placement_attr(.TopEnd) == "top-end"
+    assert placement_attr(.RightStart) == "right-start"
+    assert placement_attr(.RightCenter) == "right-center"
+    assert placement_attr(.LeftStart) == "left-start"
+    assert placement_attr(.LeftCenter) == "left-center"
+
+    assert flip_placement(.BottomStart) == .TopStart
+    assert flip_placement(.BottomCenter) == .TopCenter
+    assert flip_placement(.BottomEnd) == .TopEnd
+    assert flip_placement(.TopStart) == .BottomStart
+    assert flip_placement(.TopCenter) == .BottomCenter
+    assert flip_placement(.TopEnd) == .BottomEnd
+    assert flip_placement(.RightStart) == .LeftStart
+    assert flip_placement(.RightCenter) == .LeftCenter
+    assert flip_placement(.LeftStart) == .RightStart
+    assert flip_placement(.LeftCenter) == .RightCenter
+}
+
+test "compute_popover_position desktop 1440x900 normal placements" {
+    let vp = Viewport { width: 1440.0, height: 900.0, padding: 8.0 }
+    let anchor = Rect { x: 600.0, y: 400.0, width: 120.0, height: 40.0 }
+
+    let bs = compute_popover_position(anchor, 240.0, 160.0, vp, .BottomStart, 8.0)
+    assert bs.placement == .BottomStart
+    assert !bs.flipped
+    assert !bs.clamped
+    assert approx_eq(bs.x, 600.0)
+    assert approx_eq(bs.y, 448.0)
+    assert approx_eq(bs.max_width, 1424.0)
+    assert approx_eq(bs.max_height, 884.0)
+
+    let bc = compute_popover_position(anchor, 240.0, 160.0, vp, .BottomCenter, 8.0)
+    assert bc.placement == .BottomCenter
+    assert !bc.flipped
+    assert !bc.clamped
+    assert approx_eq(bc.x, 540.0)
+    assert approx_eq(bc.y, 448.0)
+
+    let be = compute_popover_position(anchor, 240.0, 160.0, vp, .BottomEnd, 8.0)
+    assert be.placement == .BottomEnd
+    assert !be.flipped
+    assert !be.clamped
+    assert approx_eq(be.x, 480.0)
+    assert approx_eq(be.y, 448.0)
+
+    let ts = compute_popover_position(anchor, 240.0, 160.0, vp, .TopStart, 8.0)
+    assert ts.placement == .TopStart
+    assert !ts.flipped
+    assert !ts.clamped
+    assert approx_eq(ts.x, 600.0)
+    assert approx_eq(ts.y, 232.0)
+
+    let rs = compute_popover_position(anchor, 240.0, 160.0, vp, .RightStart, 8.0)
+    assert rs.placement == .RightStart
+    assert !rs.flipped
+    assert !rs.clamped
+    assert approx_eq(rs.x, 728.0)
+    assert approx_eq(rs.y, 400.0)
+
+    let rc = compute_popover_position(anchor, 240.0, 160.0, vp, .RightCenter, 8.0)
+    assert rc.placement == .RightCenter
+    assert !rc.flipped
+    assert !rc.clamped
+    assert approx_eq(rc.x, 728.0)
+    assert approx_eq(rc.y, 340.0)
+
+    let ls = compute_popover_position(anchor, 240.0, 160.0, vp, .LeftStart, 8.0)
+    assert ls.placement == .LeftStart
+    assert !ls.flipped
+    assert !ls.clamped
+    assert approx_eq(ls.x, 352.0)
+    assert approx_eq(ls.y, 400.0)
+
+    let lc = compute_popover_position(anchor, 240.0, 160.0, vp, .LeftCenter, 8.0)
+    assert lc.placement == .LeftCenter
+    assert !lc.flipped
+    assert !lc.clamped
+    assert approx_eq(lc.x, 352.0)
+    assert approx_eq(lc.y, 340.0)
+}
+
+test "compute_popover_position flips on primary-axis overflow in all 4 directions" {
+    let vp = Viewport { width: 1440.0, height: 900.0, padding: 8.0 }
+
+    let near_bottom = Rect { x: 500.0, y: 800.0, width: 100.0, height: 40.0 }
+    let b_flip = compute_popover_position(near_bottom, 220.0, 180.0, vp, .BottomStart, 8.0)
+    assert b_flip.placement == .TopStart
+    assert b_flip.flipped
+    assert !b_flip.clamped
+    assert approx_eq(b_flip.x, 500.0)
+    assert approx_eq(b_flip.y, 612.0)
+
+    let near_top = Rect { x: 500.0, y: 40.0, width: 100.0, height: 40.0 }
+    let t_flip = compute_popover_position(near_top, 220.0, 180.0, vp, .TopCenter, 8.0)
+    assert t_flip.placement == .BottomCenter
+    assert t_flip.flipped
+    assert !t_flip.clamped
+    assert approx_eq(t_flip.x, 440.0)
+    assert approx_eq(t_flip.y, 88.0)
+
+    let near_right = Rect { x: 1300.0, y: 300.0, width: 100.0, height: 40.0 }
+    let r_flip = compute_popover_position(near_right, 220.0, 160.0, vp, .RightStart, 8.0)
+    assert r_flip.placement == .LeftStart
+    assert r_flip.flipped
+    assert !r_flip.clamped
+    assert approx_eq(r_flip.x, 1072.0)
+    assert approx_eq(r_flip.y, 300.0)
+
+    let near_left = Rect { x: 40.0, y: 300.0, width: 100.0, height: 40.0 }
+    let l_flip = compute_popover_position(near_left, 220.0, 160.0, vp, .LeftCenter, 8.0)
+    assert l_flip.placement == .RightCenter
+    assert l_flip.flipped
+    assert !l_flip.clamped
+    assert approx_eq(l_flip.x, 148.0)
+    assert approx_eq(l_flip.y, 240.0)
+}
+
+test "compute_popover_position clamps inside mobile 390x844 viewport" {
+    let vp = Viewport { width: 390.0, height: 844.0, padding: 8.0 }
+
+    let right_edge = Rect { x: 320.0, y: 120.0, width: 50.0, height: 44.0 }
+    let p_right = compute_popover_position(right_edge, 280.0, 200.0, vp, .BottomStart, 8.0)
+    assert p_right.clamped
+    assert p_right.x >= 8.0
+    assert p_right.x + 280.0 <= 390.0 - 8.0 + 1e-6
+    assert approx_eq(p_right.x, 102.0)
+    assert approx_eq(p_right.y, 172.0)
+
+    let left_edge = Rect { x: 10.0, y: 120.0, width: 44.0, height: 44.0 }
+    let p_left = compute_popover_position(left_edge, 280.0, 200.0, vp, .BottomEnd, 8.0)
+    assert p_left.clamped
+    assert approx_eq(p_left.x, 8.0)
+    assert p_left.x + 280.0 <= 390.0 - 8.0 + 1e-6
+
+    let tight_vert = Rect { x: 100.0, y: 400.0, width: 100.0, height: 44.0 }
+    let p_tall = compute_popover_position(tight_vert, 280.0, 600.0, vp, .BottomStart, 8.0)
+    assert p_tall.clamped
+    assert p_tall.y >= 8.0
+    assert p_tall.y + 600.0 <= 844.0 - 8.0 + 1e-6
+    assert p_tall.x >= 8.0
+    assert p_tall.x + 280.0 <= 390.0 - 8.0 + 1e-6
+}
+
+test "compute_popover_position clamps oversized popover max_width and max_height" {
+    let vp = Viewport { width: 390.0, height: 844.0, padding: 12.0 }
+    let anchor = Rect { x: 150.0, y: 200.0, width: 80.0, height: 44.0 }
+    let pos = compute_popover_position(anchor, 800.0, 1200.0, vp, .BottomCenter, 8.0)
+
+    assert pos.clamped
+    assert approx_eq(pos.max_width, 366.0)
+    assert approx_eq(pos.max_height, 820.0)
+    assert approx_eq(pos.x, 12.0)
+    assert approx_eq(pos.y, 12.0)
+    assert pos.x + pos.max_width <= vp.width - vp.padding + 1e-6
+    assert pos.y + pos.max_height <= vp.height - vp.padding + 1e-6
+}
+
+test "compute_popover_position sanitizes NaN, Infinity, and negative inputs" {
+    let bad_anchor = Rect {
+        x: std.f64.NAN,
+        y: std.f64.INFINITY,
+        width: -50.0,
+        height: std.f64.NAN,
+    }
+    let bad_vp = Viewport { width: 400.0, height: 300.0, padding: -10.0 }
+    let p1 = compute_popover_position(bad_anchor, -100.0, std.f64.INFINITY, bad_vp, .BottomStart, -8.0)
+    assert std.f64.is_finite(p1.x)
+    assert std.f64.is_finite(p1.y)
+    assert std.f64.is_finite(p1.max_width)
+    assert std.f64.is_finite(p1.max_height)
+    assert p1.x >= 0.0
+    assert p1.y >= 0.0
+    assert p1.x <= 400.0 + 1e-6
+    assert p1.y <= 300.0 + 1e-6
+
+    let nan_vp = Viewport { width: std.f64.NAN, height: std.f64.INFINITY, padding: std.f64.NAN }
+    let p2 = compute_popover_position(
+        Rect { x: 10.0, y: 10.0, width: 20.0, height: 20.0 },
+        std.f64.NAN,
+        100.0,
+        nan_vp,
+        .TopEnd,
+        std.f64.INFINITY,
+    )
+    assert std.f64.is_finite(p2.x)
+    assert std.f64.is_finite(p2.y)
+    assert approx_eq(p2.max_width, 0.0)
+    assert approx_eq(p2.max_height, 0.0)
+}
+
+test "render_popover closed vs open markup, ARIA, and XSS escaping" {
+    let closed = render_popover(PopoverProps {
+        id: "filters",
+        trigger_label: "Filters",
+        title: "Filter options",
+        body_html: "<p>Trusted body</p>",
+    })
+    assert closed.contains("<div class=\"bui-popover\" data-bui-popover data-placement=\"bottom-start\" data-offset=\"8\">")
+    assert closed.contains("id=\"filters-trigger\"")
+    assert closed.contains("aria-haspopup=\"dialog\"")
+    assert closed.contains("aria-expanded=\"false\"")
+    assert closed.contains("aria-controls=\"filters-panel\"")
+    assert closed.contains("data-bui-popover-trigger")
+    assert closed.contains("id=\"filters-panel\"")
+    assert closed.contains("role=\"dialog\"")
+    assert closed.contains("aria-modal=\"false\"")
+    assert closed.contains("aria-labelledby=\"filters-title\"")
+    assert closed.contains("data-bui-popover-panel data-placement=\"bottom-start\" hidden>")
+    assert closed.contains("<h3 id=\"filters-title\" class=\"bui-popover-title\">Filter options</h3>")
+    assert closed.contains("<div class=\"bui-popover-body\"><p>Trusted body</p></div>")
+    assert closed.contains("data-bui-popover-close aria-label=\"Close\">Close</button>")
+
+    let open_untitled = render_popover(PopoverProps {
+        id: "quick-info",
+        trigger_label: "Info",
+        body_html: "<p>Details</p>",
+        open: true,
+        placement: .TopEnd,
+        offset_px: 12u64,
+        close_label: "Dismiss",
+    })
+    assert open_untitled.contains("data-placement=\"top-end\" data-offset=\"12\"")
+    assert open_untitled.contains("aria-expanded=\"true\"")
+    assert open_untitled.contains("aria-label=\"Info\"")
+    assert !open_untitled.contains("aria-labelledby=")
+    assert !open_untitled.contains(" hidden>")
+    assert !open_untitled.contains("bui-popover-header")
+    assert open_untitled.contains("aria-label=\"Dismiss\">Dismiss</button>")
+
+    let xss = render_popover(PopoverProps {
+        id: "bad\"id<script>",
+        trigger_label: "<img src=x onerror=1>",
+        title: "A & <B> \"C\"",
+        body_html: "<p>Safe</p>",
+        open: true,
+        close_label: "Close \"now\" `x`",
+    })
+    assert xss.contains("id=\"badidscript-trigger\"")
+    assert xss.contains("aria-controls=\"badidscript-panel\"")
+    assert !xss.contains("<img")
+    assert !xss.contains("<script>")
+    assert xss.contains("&lt;img src=x onerror=1&gt;")
+    assert xss.contains("A &amp; &lt;B&gt; &quot;C&quot;")
+    assert xss.contains("aria-label=\"Close &quot;now&quot; &#96;x&#96;\"")
+}
+
+test "ten-rounds hardening: compute_popover_position clamps extreme padding inside viewport bounds" {
+    let vp = Viewport { width: 300.0, height: 200.0, padding: 500.0 }
+    let anchor = Rect { x: 100.0, y: 80.0, width: 80.0, height: 40.0 }
+    let pos = compute_popover_position(anchor, 220.0, 120.0, vp, .BottomStart, 8.0)
+    assert pos.x >= 0.0 && pos.x <= 300.0
+    assert pos.y >= 0.0 && pos.y <= 200.0
+    assert pos.max_width == 0.0 && pos.max_height == 0.0
+    assert pos.clamped
+}

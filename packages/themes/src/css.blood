@@ -1,0 +1,511 @@
+namespace bloodui.themes
+
+@inline(always)
+priv fn is_css_hex_digit(b: u8) -> bool {
+    (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 70u8) || (b >= 97u8 && b <= 102u8)
+}
+
+/// Returns true when `value` is a strictly safe `#RGB` or `#RRGGBB` hex color.
+pub fn is_safe_hex_color(value: str) -> bool {
+    let raw: [u8] = value
+    let n = raw.len()
+    if n == 7u64 {
+        return raw[0u64] == 35u8
+            && is_css_hex_digit(raw[1u64])
+            && is_css_hex_digit(raw[2u64])
+            && is_css_hex_digit(raw[3u64])
+            && is_css_hex_digit(raw[4u64])
+            && is_css_hex_digit(raw[5u64])
+            && is_css_hex_digit(raw[6u64])
+    }
+    if n == 4u64 {
+        return raw[0u64] == 35u8
+            && is_css_hex_digit(raw[1u64])
+            && is_css_hex_digit(raw[2u64])
+            && is_css_hex_digit(raw[3u64])
+    }
+    false
+}
+
+@inline(always)
+priv fn css_lower_byte(b: u8) -> u8 {
+    if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
+}
+
+priv fn is_forbidden_css_byte(b: u8) -> bool {
+    b < 32u8
+        || b == 127u8
+        || b == 59u8
+        || b == 123u8
+        || b == 125u8
+        || b == 60u8
+        || b == 62u8
+        || b == 92u8
+}
+
+priv fn matches_icase_at(raw: [u8], pos: u64, pat: [u8]) -> bool {
+    let plen = pat.len()
+    if pos + plen > raw.len() {
+        return false
+    }
+    let j: u64 = 0u64
+    while j < plen {
+        if css_lower_byte(raw[pos + j]) != pat[j] {
+            return false
+        }
+        j = j + 1u64
+    }
+    true
+}
+
+priv fn starts_forbidden_css_comment(raw: [u8], pos: u64) -> bool {
+    if pos + 1u64 >= raw.len() {
+        return false
+    }
+    let b0 = raw[pos]
+    let b1 = raw[pos + 1u64]
+    (b0 == 47u8 && b1 == 42u8) || (b0 == 42u8 && b1 == 47u8)
+}
+
+priv fn starts_forbidden_css_fn_or_at(raw: [u8], pos: u64, b: u8) -> bool {
+    match b {
+        47u8 => starts_forbidden_css_comment(raw, pos)
+        42u8 => starts_forbidden_css_comment(raw, pos)
+        117u8 => matches_icase_at(raw, pos, "url(")
+        101u8 => matches_icase_at(raw, pos, "expression(")
+        105u8 => matches_icase_at(raw, pos, "image-set(")
+        115u8 => matches_icase_at(raw, pos, "src(")
+        64u8 => matches_icase_at(raw, pos, "@import") || matches_icase_at(raw, pos, "@charset")
+        _ => false
+    }
+}
+
+priv fn starts_forbidden_css_scheme_or_prop(raw: [u8], pos: u64, b: u8) -> bool {
+    match b {
+        106u8 => matches_icase_at(raw, pos, "javascript:")
+        100u8 => matches_icase_at(raw, pos, "data:")
+        118u8 => matches_icase_at(raw, pos, "vbscript:")
+        98u8 => matches_icase_at(raw, pos, "behavior:")
+        45u8 => matches_icase_at(raw, pos, "-moz-binding")
+        _ => false
+    }
+}
+
+priv fn is_css_quote(b: u8) -> bool {
+    b == 39u8 || b == 34u8
+}
+
+priv fn is_css_keyword_trigger(raw: [u8], pos: u64, b: u8) -> bool {
+    if b == 40u8 || b == 58u8 || b == 64u8 || b == 47u8 || b == 42u8 {
+        return true
+    }
+    b == 45u8 && pos + 1u64 < raw.len() && css_lower_byte(raw[pos + 1u64]) == 109u8
+}
+
+priv fn has_forbidden_css_keywords(raw: [u8]) -> bool {
+    let n = raw.len()
+    let i: u64 = 0u64
+    while i < n {
+        let lo = css_lower_byte(raw[i])
+        if starts_forbidden_css_fn_or_at(raw, i, lo) || starts_forbidden_css_scheme_or_prop(raw, i, lo) {
+            return true
+        }
+        i = i + 1u64
+    }
+    false
+}
+
+priv fn is_safe_css_value(value: str) -> bool {
+    let raw: [u8] = value
+    let n = raw.len()
+    if n == 0u64 || n > 256u64 {
+        return false
+    }
+    let depth: u64 = 0u64
+    let quote: u8 = 0u8
+    let needs_kw = false
+    let i: u64 = 0u64
+    while i < n {
+        let b = raw[i]
+        if is_forbidden_css_byte(b) {
+            return false
+        }
+        if !needs_kw && is_css_keyword_trigger(raw, i, b) {
+            needs_kw = true
+        }
+        if quote != 0u8 {
+            if b == quote {
+                quote = 0u8
+            }
+        } else if is_css_quote(b) {
+            quote = b
+        } else if b == 40u8 {
+            depth = depth + 1u64
+        } else if b == 41u8 {
+            if depth == 0u64 {
+                return false
+            }
+            depth = depth - 1u64
+        }
+        i = i + 1u64
+    }
+    if quote != 0u8 || depth != 0u64 {
+        return false
+    }
+    !needs_kw || !has_forbidden_css_keywords(raw)
+}
+
+/// Validates a custom CSS property value against CSS/HTML injection payloads.
+/// Returns `fallback` when `value` is empty, has unbalanced `()`/`''`/`""`, or contains
+/// forbidden bytes/tokens (`C0/DEL`, `;`, `{`, `}`, `<`, `>`, `\`, `url(`, `image-set(`, `src(`,
+/// `expression(`, `@import`, `@charset`, `behavior:`, `-moz-binding`, `javascript:`, `data:`, `vbscript:`, `/*`, `*/`).
+pub fn sanitize_css_value(value: str, fallback: str) -> str {
+    if is_safe_css_value(value) {
+        value.clone()
+    } else {
+        fallback.clone()
+    }
+}
+
+@inline(always)
+priv fn is_prefix_body_byte(b: u8) -> bool {
+    (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b == 45u8
+}
+
+/// Returns true when `prefix` is a valid ASCII CSS custom property prefix (`[a-z][a-z0-9-]*`, max 32 bytes).
+pub fn is_valid_css_prefix(prefix: str) -> bool {
+    let raw: [u8] = prefix
+    let n = raw.len()
+    if n == 0u64 || n > 32u64 {
+        return false
+    }
+    if raw[0u64] < 97u8 || raw[0u64] > 122u8 {
+        return false
+    }
+    let i: u64 = 1u64
+    while i < n {
+        if !is_prefix_body_byte(raw[i]) {
+            return false
+        }
+        i = i + 1u64
+    }
+    true
+}
+
+/// Validates a CSS custom property prefix against ASCII `[a-z][a-z0-9-]*` (max 32 bytes),
+/// falling back to `"bui"` for empty, oversized, or unsafe inputs.
+pub fn sanitize_css_prefix(prefix: str) -> str {
+    if prefix == "bui" {
+        return "bui"
+    }
+    if is_valid_css_prefix(prefix) {
+        prefix.clone()
+    } else {
+        "bui"
+    }
+}
+
+@inline(always)
+priv fn push_safe_hex_var_lead(mut out: std.bytes.Bytes, lead: [u8], name_colon: str, value: str, fallback: str) {
+    out.push_bytes(lead)
+    out.push_str(name_colon)
+    out.push_str(if is_safe_hex_color(value) { value } else { fallback })
+}
+
+priv fn push_palette_vars_lead_into(mut out: std.bytes.Bytes, p: ThemePalette, lead: [u8], sep: [u8]) {
+    push_safe_hex_var_lead(mut out, lead, "bg: ", p.bg, "#FFFFFF")
+    push_safe_hex_var_lead(mut out, sep, "surface: ", p.surface, "#FFFFFF")
+    push_safe_hex_var_lead(mut out, sep, "surface-elevated: ", p.surface_elevated, "#F2F2F2")
+    push_safe_hex_var_lead(mut out, sep, "border: ", p.border, "#D4D4D4")
+    push_safe_hex_var_lead(mut out, sep, "text: ", p.text, "#111111")
+    push_safe_hex_var_lead(mut out, sep, "text-muted: ", p.text_muted, "#4B5563")
+    push_safe_hex_var_lead(mut out, sep, "accent: ", p.accent, "#1D4ED8")
+    push_safe_hex_var_lead(mut out, sep, "accent-ink: ", p.accent_ink, "#FFFFFF")
+    push_safe_hex_var_lead(mut out, sep, "accent-text: ", p.accent_text, "#1E40AF")
+    push_safe_hex_var_lead(mut out, sep, "accent-secondary: ", p.accent_secondary, "#6D28D9")
+    push_safe_hex_var_lead(mut out, sep, "accent-secondary-ink: ", p.accent_secondary_ink, "#FFFFFF")
+    push_safe_hex_var_lead(mut out, sep, "success: ", p.success, "#047857")
+    push_safe_hex_var_lead(mut out, sep, "success-ink: ", p.success_ink, "#FFFFFF")
+    push_safe_hex_var_lead(mut out, sep, "warning: ", p.warning, "#9A4D06")
+    push_safe_hex_var_lead(mut out, sep, "warning-ink: ", p.warning_ink, "#FFFFFF")
+    push_safe_hex_var_lead(mut out, sep, "danger: ", p.danger, "#B91C1C")
+    push_safe_hex_var_lead(mut out, sep, "danger-ink: ", p.danger_ink, "#FFFFFF")
+    push_safe_hex_var_lead(mut out, sep, "focus-ring: ", p.focus_ring, "#1E40AF")
+    out.push_str(";\n")
+}
+
+priv fn build_var_sep(mut buf: [u8; 44], prefix: str) -> u64 {
+    let raw: [u8] = prefix
+    buf[0u64] = 59u8
+    buf[1u64] = 10u8
+    buf[2u64] = 32u8
+    buf[3u64] = 32u8
+    buf[4u64] = 45u8
+    buf[5u64] = 45u8
+    let i: u64 = 0u64
+    while i < raw.len() {
+        buf[6u64 + i] = raw[i]
+        i = i + 1u64
+    }
+    let end = 6u64 + raw.len()
+    buf[end] = 45u8
+    end + 1u64
+}
+
+/// Emits sanitized `--<prefix>-*` CSS custom property declarations for `p`.
+pub fn emit_palette_vars_with_prefix(p: ThemePalette, prefix: str) -> str {
+    let safe_prefix = sanitize_css_prefix(prefix)
+    let sep_buf: [u8; 44] = [0u8; 44]
+    let sep_len = build_var_sep(mut sep_buf, safe_prefix)
+    let out = std.bytes.Bytes.with_capacity(640u64 + safe_prefix.len() * 18u64)
+    push_palette_vars_lead_into(mut out, p, sep_buf[2u64..sep_len], sep_buf[0u64..sep_len])
+    try { std.bytes.Bytes.into_str(move out)? } catch { _ => "" }
+}
+
+/// Emits sanitized `--bui-*` CSS custom property declarations for `p`.
+pub fn emit_palette_vars(p: ThemePalette) -> str {
+    emit_palette_vars_with_prefix(p, "bui")
+}
+
+@inline(always)
+priv fn push_safe_css_var_sep(mut out: std.bytes.Bytes, lead: [u8], name_colon: str, value: str, fallback: str) {
+    out.push_bytes(lead)
+    out.push_str(name_colon)
+    out.push_str(if is_safe_css_value(value) { value } else { fallback })
+}
+
+priv fn push_typography_and_layout_vars_lead(mut out: std.bytes.Bytes, t: ThemeTokens, lead: [u8], sep: [u8]) {
+    push_safe_css_var_sep(mut out, lead, "font-display: ", t.font_display, "system-ui, sans-serif")
+    push_safe_css_var_sep(mut out, sep, "font-body: ", t.font_body, "system-ui, sans-serif")
+    push_safe_css_var_sep(mut out, sep, "font-mono: ", t.font_mono, "ui-monospace, monospace")
+    push_safe_css_var_sep(mut out, sep, "radius-sm: ", t.radius_sm, "6px")
+    push_safe_css_var_sep(mut out, sep, "radius-md: ", t.radius_md, "10px")
+    push_safe_css_var_sep(mut out, sep, "radius-lg: ", t.radius_lg, "16px")
+    push_safe_css_var_sep(mut out, sep, "shadow-sm: ", t.shadow_sm, "none")
+    push_safe_css_var_sep(mut out, sep, "shadow-md: ", t.shadow_md, "none")
+    out.push_str(";\n")
+}
+
+priv fn push_theme_vars_prefixed_into(mut out: std.bytes.Bytes, t: ThemeTokens, prefix: str) {
+    let sep_buf: [u8; 44] = [0u8; 44]
+    let sep_len = build_var_sep(mut sep_buf, prefix)
+    let lead = sep_buf[2u64..sep_len]
+    let sep = sep_buf[0u64..sep_len]
+    let default_is_dark = match t.default_mode {
+        .Dark => true
+        .Light => false
+    }
+    let dark_buf = std.bytes.Bytes.with_capacity(560u64 + prefix.len() * 18u64)
+    push_palette_vars_lead_into(mut dark_buf, t.dark, lead, sep)
+    let dark_bytes = dark_buf.view_of()
+    out.push_str(if default_is_dark { ":root {\n  color-scheme: dark;\n" } else { ":root {\n  color-scheme: light;\n" })
+    push_typography_and_layout_vars_lead(mut out, t, lead, sep)
+    if default_is_dark {
+        out.push_bytes(dark_bytes)
+        out.push_str("}\n[data-theme=\"light\"] {\n  color-scheme: light;\n")
+        push_palette_vars_lead_into(mut out, t.light, lead, sep)
+    } else {
+        let light_buf = std.bytes.Bytes.with_capacity(560u64 + prefix.len() * 18u64)
+        push_palette_vars_lead_into(mut light_buf, t.light, lead, sep)
+        let light_bytes = light_buf.view_of()
+        out.push_bytes(light_bytes)
+        out.push_str("}\n[data-theme=\"light\"] {\n  color-scheme: light;\n")
+        out.push_bytes(light_bytes)
+    }
+    out.push_str("}\n[data-theme=\"dark\"] {\n  color-scheme: dark;\n")
+    out.push_bytes(dark_bytes)
+    out.push_str("}\n@media (prefers-color-scheme: dark) {\n  :root:not([data-theme=\"light\"]) {\n  color-scheme: dark;\n")
+    out.push_bytes(dark_bytes)
+    out.push_str("  }\n}\n")
+}
+
+/// Emits `:root`, `[data-theme="light"]`, `[data-theme="dark"]`, and
+/// `@media (prefers-color-scheme: dark)` CSS variable blocks for `t` with `--<prefix>-*` variables.
+pub fn emit_theme_vars_css_with_prefix(t: ThemeTokens, prefix: str) -> str {
+    let safe_prefix = sanitize_css_prefix(prefix)
+    let out = std.bytes.Bytes.with_capacity(3072u64 + safe_prefix.len() * 80u64)
+    push_theme_vars_prefixed_into(mut out, t, safe_prefix)
+    try { std.bytes.Bytes.into_str(move out)? } catch { _ => "" }
+}
+
+/// Emits `:root`, `[data-theme="light"]`, `[data-theme="dark"]`, and
+/// `@media (prefers-color-scheme: dark)` CSS variable blocks for `t`.
+pub fn emit_theme_vars_css(t: ThemeTokens) -> str {
+    emit_theme_vars_css_with_prefix(t, "bui")
+}
+
+/// Emits `:root`, `[data-theme="light"]`, `[data-theme="dark"]`, and
+/// `@media (prefers-color-scheme: dark)` CSS variable blocks for a starter preset in O(1) with zero allocation.
+pub fn emit_preset_vars_css(preset: ThemePresetId) -> str {
+    match preset {
+        .Paper => PAPER_VARS_CSS
+        .Obsidian => OBSIDIAN_VARS_CSS
+        .Forest => FOREST_VARS_CSS
+        .Amber => AMBER_VARS_CSS
+        .Terracotta => TERRACOTTA_VARS_CSS
+        .Coral => CORAL_VARS_CSS
+        .Cobalt => COBALT_VARS_CSS
+    }
+}
+
+/// Keep unenhanced links reachable. Once the runtime is present, let CSS handle viewport changes.
+priv const NAV_CSS: str = "@media (max-width: 768px) {\n  .bui-navbar-inner { flex-wrap: wrap; }\n  :root:not(.bui-js) .bui-nav-toggle { display: none; }\n  .bui-js .bui-nav-toggle[aria-expanded=\"false\"] + .bui-nav { display: none; }\n  .bui-nav { order: 1; width: 100%; }\n}\n@media (max-width: 900px) {\n  .bui-navbar { position: static; }\n}\n"
+
+/// Complete, responsive `.bui-*` component and site stylesheet (zero-allocation compile-time constant).
+pub const COMPONENT_CSS_BUNDLE: str = "${COMPONENT_CSS}${NAV_CSS}${DOCS_TOC_CSS}${TOOLTIP_CSS}${SKELETON_BREADCRUMB_CSS}${APP_CSS}${ONBOARD_CSS}${CHOICES_CSS}"
+
+/// Pre-baked static CSS bundle (light + dark tokens + component stylesheet) for the Paper preset.
+pub const PAPER_CSS_BUNDLE: str = "${PAPER_THEME_CSS}${NAV_CSS}${DOCS_TOC_CSS}${TOOLTIP_CSS}${SKELETON_BREADCRUMB_CSS}${APP_CSS}${ONBOARD_CSS}${CHOICES_CSS}"
+
+/// Pre-baked static CSS bundle (light + dark tokens + component stylesheet) for the Obsidian preset.
+pub const OBSIDIAN_CSS_BUNDLE: str = "${OBSIDIAN_THEME_CSS}${NAV_CSS}${DOCS_TOC_CSS}${TOOLTIP_CSS}${SKELETON_BREADCRUMB_CSS}${APP_CSS}${ONBOARD_CSS}${CHOICES_CSS}"
+
+/// Pre-baked static CSS bundle (light + dark tokens + component stylesheet) for the Forest preset.
+pub const FOREST_CSS_BUNDLE: str = "${FOREST_THEME_CSS}${NAV_CSS}${DOCS_TOC_CSS}${TOOLTIP_CSS}${SKELETON_BREADCRUMB_CSS}${APP_CSS}${ONBOARD_CSS}${CHOICES_CSS}"
+
+/// Pre-baked static CSS bundle (light + dark tokens + component stylesheet) for the Amber preset.
+pub const AMBER_CSS_BUNDLE: str = "${AMBER_VARS_CSS}${COMPONENT_CSS_BUNDLE}"
+
+/// Pre-baked static CSS bundle (light + dark tokens + component stylesheet) for the Terracotta preset.
+pub const TERRACOTTA_CSS_BUNDLE: str = "${TERRACOTTA_VARS_CSS}${COMPONENT_CSS_BUNDLE}"
+
+/// Pre-baked static CSS bundle (light + dark tokens + component stylesheet) for the Coral preset.
+pub const CORAL_CSS_BUNDLE: str = "${CORAL_VARS_CSS}${COMPONENT_CSS_BUNDLE}"
+
+/// Pre-baked static CSS bundle (light + dark tokens + component stylesheet) for the Cobalt preset.
+pub const COBALT_CSS_BUNDLE: str = "${COBALT_VARS_CSS}${COMPONENT_CSS_BUNDLE}"
+
+priv fn build_var_repl(mut buf: [u8; 40], prefix: str) -> u64 {
+    let raw: [u8] = prefix
+    buf[0u64] = 45u8
+    buf[1u64] = 45u8
+    let i: u64 = 0u64
+    while i < raw.len() {
+        buf[2u64 + i] = raw[i]
+        i = i + 1u64
+    }
+    let end = 2u64 + raw.len()
+    buf[end] = 45u8
+    end + 1u64
+}
+
+@inline(always)
+priv fn matches_bui_prefix_at(raw: [u8], i: u64) -> bool {
+    raw[i + 4u64] == 105u8
+        && raw[i + 3u64] == 117u8
+        && raw[i + 2u64] == 98u8
+        && raw[i + 1u64] == 45u8
+        && raw[i] == 45u8
+}
+
+priv fn push_css_rewriting_var_prefix(mut out: std.bytes.Bytes, css: str, prefix: str) {
+    if prefix == "bui" {
+        out.push_str(css)
+        return
+    }
+    let repl_buf: [u8; 40] = [0u8; 40]
+    let repl_len = build_var_repl(mut repl_buf, prefix)
+    let repl = repl_buf[0u64..repl_len]
+    let raw: [u8] = css
+    let n = raw.len()
+    let last: u64 = 0u64
+    let i: u64 = 0u64
+    while i + 5u64 < n {
+        let tail = raw[i + 5u64]
+        if tail == 45u8 {
+            if matches_bui_prefix_at(raw, i) {
+                if i > last {
+                    out.push_bytes(raw[last..i])
+                }
+                out.push_bytes(repl)
+                i = i + 6u64
+                last = i
+            } else {
+                i = i + 4u64
+            }
+        } else if tail < 98u8 || tail > 117u8 {
+            i = i + 6u64
+        } else if tail == 105u8 {
+            i = i + 1u64
+        } else if tail == 117u8 {
+            i = i + 2u64
+        } else if tail == 98u8 {
+            i = i + 3u64
+        } else {
+            i = i + 6u64
+        }
+    }
+    if last < n {
+        out.push_bytes(raw[last..n])
+    }
+}
+
+priv fn rewrite_const_css_prefix(base: str, safe_prefix: str, max_hits: u64) -> str {
+    let extra = if safe_prefix.len() > 3u64 { (safe_prefix.len() - 3u64) * max_hits } else { 0u64 }
+    let out = std.bytes.Bytes.with_capacity(base.len() + extra)
+    push_css_rewriting_var_prefix(mut out, base, safe_prefix)
+    try { std.bytes.Bytes.into_str(move out)? } catch { _ => "" }
+}
+
+/// Emits the `.bui-skeleton*` and `.bui-breadcrumb*` stylesheet rules on their own.
+pub fn emit_skeleton_breadcrumb_css() -> str {
+    SKELETON_BREADCRUMB_CSS
+}
+
+/// Emits the complete, responsive `.bui-*` component and site stylesheet.
+pub fn emit_component_css() -> str {
+    COMPONENT_CSS_BUNDLE
+}
+
+/// Emits the full theme CSS (custom properties + `.bui-*` stylesheet) for a custom `ThemeTokens`
+/// using `--<prefix>-*` CSS custom properties.
+pub fn emit_custom_theme_css_with_prefix(t: ThemeTokens, prefix: str) -> str {
+    let safe_prefix = sanitize_css_prefix(prefix)
+    let extra = if safe_prefix.len() > 3u64 { (safe_prefix.len() - 3u64) * 320u64 } else { 0u64 }
+    let out = std.bytes.Bytes.with_capacity(3072u64 + COMPONENT_CSS_BUNDLE.len() + extra)
+    push_theme_vars_prefixed_into(mut out, t, safe_prefix)
+    push_css_rewriting_var_prefix(mut out, COMPONENT_CSS_BUNDLE, safe_prefix)
+    try { std.bytes.Bytes.into_str(move out)? } catch { _ => "" }
+}
+
+/// Emits the full theme CSS (custom properties + `.bui-*` stylesheet) for a custom `ThemeTokens`.
+pub fn emit_custom_theme_css(t: ThemeTokens) -> str {
+    emit_custom_theme_css_with_prefix(t, "bui")
+}
+
+/// Emits the full theme CSS (custom properties + `.bui-*` stylesheet) for a starter preset.
+pub fn emit_theme_css(preset: ThemePresetId) -> str {
+    match preset {
+        .Paper => PAPER_CSS_BUNDLE
+        .Obsidian => OBSIDIAN_CSS_BUNDLE
+        .Forest => FOREST_CSS_BUNDLE
+        .Amber => AMBER_CSS_BUNDLE
+        .Terracotta => TERRACOTTA_CSS_BUNDLE
+        .Coral => CORAL_CSS_BUNDLE
+        .Cobalt => COBALT_CSS_BUNDLE
+    }
+}
+
+/// Emits the full theme CSS for a starter preset using `--<prefix>-*` CSS custom properties,
+/// preserving the O(1) zero-allocation const fast path when `prefix` resolves to `"bui"`.
+pub fn emit_theme_css_with_prefix(preset: ThemePresetId, prefix: str) -> str {
+    if prefix == "bui" || !is_valid_css_prefix(prefix) {
+        return emit_theme_css(preset)
+    }
+    rewrite_const_css_prefix(emit_theme_css(preset), prefix, 420u64)
+}
+
+/// Emits a static CSS bundle for `preset` (light + dark theme tokens and optional component CSS).
+/// When `prefix` is empty or `"bui"`, returns the O(1) zero-allocation compile-time constant via
+/// `emit_preset_vars_css` (`vars_only == true`) or `emit_theme_css` (`vars_only == false`).
+/// When a custom prefix is supplied (e.g. `"bu"` or `"gz"`), emits prefixed CSS custom properties.
+pub fn emit_static_css_bundle(preset: ThemePresetId, prefix: str, vars_only: bool) -> str {
+    if prefix.is_empty() || prefix == "bui" || !is_valid_css_prefix(prefix) {
+        return if vars_only { emit_preset_vars_css(preset) } else { emit_theme_css(preset) }
+    }
+    if vars_only {
+        rewrite_const_css_prefix(emit_preset_vars_css(preset), prefix, 84u64)
+    } else {
+        rewrite_const_css_prefix(emit_theme_css(preset), prefix, 420u64)
+    }
+}

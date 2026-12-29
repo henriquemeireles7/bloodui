@@ -1,0 +1,81 @@
+namespace bloodui.registry_parity
+
+// registry/components/{skeleton,breadcrumb}.blood vs packages/core/src/skeleton_breadcrumb.blood:
+// byte-identical HTML and CSS sanitization safety across hostile inputs.
+
+priv fn skeleton_variant_pair(v: u64) -> (SkeletonVariant, bloodui.core.SkeletonVariant) {
+    match v {
+        0u64 => (.Line, .Line)
+        1u64 => (.Circle, .Circle)
+        _ => (.Card, .Card)
+    }
+}
+
+priv fn check_skeleton_pair(v: u64, w: str, h: str, lines: u64, lbl: str) {
+    let (rv, lv) = skeleton_variant_pair(v)
+    let reg = render_skeleton(SkeletonProps { variant: rv, width: w.clone(), height: h.clone(), lines: lines, label: lbl.clone() })
+    let lib = bloodui.core.render_skeleton(bloodui.core.SkeletonProps { variant: lv, width: w.clone(), height: h.clone(), lines: lines, label: lbl.clone() })
+    assert reg == lib
+    assert_html_safe(reg)
+    let lo = ascii_lower_str(reg)
+    assert !lo.contains("expression(")
+    assert !lo.contains("url(")
+}
+
+priv fn check_breadcrumb_pair(s: str, url: str, sep: str, explicit_cur: bool) {
+    let reg = render_breadcrumb(BreadcrumbProps {
+        items: [
+            BreadcrumbItem { label: s.clone(), href: url.clone(), current: false },
+            BreadcrumbItem { label: s.clone(), href: "", current: explicit_cur },
+            BreadcrumbItem { label: s.clone(), href: url.clone(), current: false },
+        ],
+        aria_label: s.clone(),
+        separator: sep.clone(),
+    })
+    let lib = bloodui.core.render_breadcrumb(bloodui.core.BreadcrumbProps {
+        items: [
+            bloodui.core.BreadcrumbItem { label: s.clone(), href: url.clone(), current: false },
+            bloodui.core.BreadcrumbItem { label: s.clone(), href: "", current: explicit_cur },
+            bloodui.core.BreadcrumbItem { label: s.clone(), href: url.clone(), current: false },
+        ],
+        aria_label: s.clone(),
+        separator: sep.clone(),
+    })
+    assert reg == lib
+    assert_html_safe(reg)
+}
+
+test "skeleton and breadcrumb registry templates match bloodui.core byte-for-byte on hostile inputs" {
+    assert render_breadcrumb(BreadcrumbProps {}) == bloodui.core.render_breadcrumb(bloodui.core.BreadcrumbProps {})
+    assert render_breadcrumb(BreadcrumbProps {}) == ""
+
+    let texts = hostile_texts()
+    let urls = hostile_urls()
+    let dims: Vec<str> = [
+        "",
+        "100%",
+        "48px",
+        "calc(100% - 16px)",
+        "100px; background: url(javascript:alert(1))",
+        "\"onmouseover=\"alert(1)",
+        "expression(alert(1))",
+        "</style><script>alert(1)</script>",
+    ]
+    let i: u64 = 0u64
+    while i < texts.len() {
+        let s = texts[i]
+        let u = urls[i % urls.len()]
+        let d = dims[i % dims.len()]
+        let d2 = dims[(i + 3u64) % dims.len()]
+        check_skeleton_pair(i % 3u64, d, d2, if i % 4u64 == 0u64 { 0u64 } else if i % 4u64 == 3u64 { 25u64 } else { 3u64 }, s)
+        check_breadcrumb_pair(s, u, if i % 2u64 == 0u64 { "/" } else { s }, i % 3u64 == 0u64)
+        i = i + 1u64
+    }
+    for u in urls {
+        check_breadcrumb_pair("Page", u, ">", false)
+    }
+    // Verify core sanitize_css_value matches themes sanitize_css_value on every hostile CSS string.
+    for v in hostile_css() {
+        assert bloodui.core.sanitize_css_value(v, "fb") == bloodui.themes.sanitize_css_value(v, "fb")
+    }
+}

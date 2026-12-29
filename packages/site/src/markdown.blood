@@ -1,0 +1,599 @@
+namespace bloodui.site
+
+/// Default maximum Markdown input size in bytes (128 KiB).
+pub const MAX_MARKDOWN_BYTES: u64 = 131_072u64
+
+/// Rendering options for `render_markdown_with_options`.
+@derive(Copy, Eq, Show)
+pub struct MarkdownOptions {
+    pub plain_code: bool = false
+    pub heading_offset: u64 = 0u64
+    pub max_bytes: u64 = 131_072u64
+}
+
+priv enum AdmonitionKind {
+    Note,
+    Tip,
+    Warning,
+    Danger,
+}
+
+/// Returns the largest byte prefix length `<= max_bytes` that does not split a UTF-8 codepoint.
+priv fn utf8_truncation_len(raw: [u8], max_bytes: u64) -> u64 {
+    if raw.len() <= max_bytes {
+        return raw.len()
+    }
+    let cut = max_bytes
+    while cut > 0u64 && (raw[cut] & 192u8) == 128u8 {
+        cut = cut - 1u64
+    }
+    cut
+}
+
+priv fn split_lines(md: str) -> Vec<str> {
+    let raw: [u8] = md
+    let n = raw.len()
+    let lines: Vec<str> = []
+    let start: u64 = 0u64
+    while start < n {
+        let nl = std.bytes.find_byte(raw, start, n, 10u8)
+        let end = if nl > start && raw[nl - 1u64] == 13u8 { nl - 1u64 } else { nl }
+        lines.push(md[start..end].clone())
+        start = nl + 1u64
+    }
+    lines
+}
+
+priv fn trim_bounds(raw: [u8]) -> (u64, u64) {
+    let n = raw.len()
+    let s: u64 = 0u64
+    while s < n && (raw[s] == 32u8 || raw[s] == 9u8) {
+        s = s + 1u64
+    }
+    let e = n
+    while e > s && (raw[e - 1u64] == 32u8 || raw[e - 1u64] == 9u8) {
+        e = e - 1u64
+    }
+    (s, e)
+}
+
+priv fn is_blank_line(line: str) -> bool {
+    let raw: [u8] = line
+    let b = trim_bounds(raw)
+    b.0 == b.1
+}
+
+priv fn heading_level(line: str) -> u64 {
+    let raw: [u8] = line
+    let n = raw.len()
+    let hashes: u64 = 0u64
+    while hashes < n && hashes < 4u64 && raw[hashes] == 35u8 {
+        hashes = hashes + 1u64
+    }
+    if hashes > 0u64 && hashes < n && raw[hashes] == 32u8 {
+        hashes
+    } else {
+        0u64
+    }
+}
+
+priv fn effective_heading_level(level: u64, offset: u64) -> u64 {
+    if offset >= 6u64 || level + offset >= 6u64 {
+        6u64
+    } else {
+        level + offset
+    }
+}
+
+priv fn is_fence_line(line: str) -> bool {
+    let raw: [u8] = line
+    let b = trim_bounds(raw)
+    let s = b.0
+    let len = b.1 - s
+    len >= 3u64 && raw[s] == 96u8 && raw[s + 1u64] == 96u8 && raw[s + 2u64] == 96u8
+}
+
+priv fn fence_language(line: str) -> str {
+    let raw: [u8] = line
+    let b = trim_bounds(raw)
+    let s = b.0
+    let e = b.1
+    if e - s <= 3u64 {
+        return ""
+    }
+    let inner = trim_bounds(raw[(s + 3u64)..e])
+    let ls = s + 3u64 + inner.0
+    let le = s + 3u64 + inner.1
+    line[ls..le]
+}
+
+priv fn is_hr_line(line: str) -> bool {
+    let raw: [u8] = line
+    let b = trim_bounds(raw)
+    let s = b.0
+    let e = b.1
+    if e - s < 3u64 {
+        return false
+    }
+    let ch = raw[s]
+    if ch != 45u8 && ch != 42u8 && ch != 95u8 {
+        return false
+    }
+    let count: u64 = 0u64
+    let i = s
+    while i < e {
+        let cur = raw[i]
+        if cur == ch {
+            count = count + 1u64
+        } else if cur != 32u8 {
+            return false
+        }
+        i = i + 1u64
+    }
+    count >= 3u64
+}
+
+priv fn is_ul_line(line: str) -> bool {
+    let raw: [u8] = line
+    raw.len() >= 2u64 && (raw[0u64] == 45u8 || raw[0u64] == 42u8) && raw[1u64] == 32u8
+}
+
+priv fn ol_prefix_len(line: str) -> u64 {
+    let raw: [u8] = line
+    let n = raw.len()
+    let i: u64 = 0u64
+    while i < n && raw[i] >= 48u8 && raw[i] <= 57u8 {
+        i = i + 1u64
+    }
+    if i > 0u64 && i + 1u64 < n && raw[i] == 46u8 && raw[i + 1u64] == 32u8 {
+        i + 2u64
+    } else {
+        0u64
+    }
+}
+
+priv fn is_bq_line(line: str) -> bool {
+    let raw: [u8] = line
+    if raw.len() == 0u64 || raw[0u64] != 62u8 {
+        return false
+    }
+    raw.len() == 1u64 || raw[1u64] == 32u8
+}
+
+@inline(always)
+priv fn bq_line_body(line: str) -> str {
+    if line.len() <= 2u64 { "" } else { line[2u64..line.len()] }
+}
+
+@inline(always)
+priv fn may_be_block_starter(b: u8) -> bool {
+    b == 32u8
+        || b == 9u8
+        || b == 35u8
+        || b == 96u8
+        || b == 45u8
+        || b == 42u8
+        || b == 95u8
+        || b == 62u8
+        || (b >= 48u8 && b <= 57u8)
+}
+
+priv fn is_block_boundary(line: str) -> bool {
+    let raw: [u8] = line
+    if raw.len() == 0u64 {
+        return true
+    }
+    if !may_be_block_starter(raw[0u64]) {
+        return false
+    }
+    is_blank_line(line)
+        || heading_level(line) > 0u64
+        || is_fence_line(line)
+        || is_hr_line(line)
+        || is_ul_line(line)
+        || ol_prefix_len(line) > 0u64
+        || is_bq_line(line)
+}
+
+priv fn slug_byte(b: u8) -> u8 {
+    if b >= 65u8 && b <= 90u8 {
+        return b + 32u8
+    }
+    let alnum = (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8)
+    if alnum {
+        return b
+    }
+    if b == 32u8 || b == 45u8 || b == 95u8 {
+        return 45u8
+    }
+    0u8
+}
+
+@inline(always)
+priv fn is_slug_lower_alnum(b: u8) -> bool {
+    (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8)
+}
+
+/// Lowercase ASCII alnum with single inner dashes (no leading/trailing dash); "bui-id" when nothing survives.
+priv fn slugify_heading(text: str) -> str {
+    let raw: [u8] = text
+    let n = raw.len()
+    let out = std.bytes.Bytes.with_capacity(n)
+    let pending_dash = false
+    let i: u64 = 0u64
+    while i < n {
+        let run_start = i
+        while i < n && is_slug_lower_alnum(raw[i]) {
+            i = i + 1u64
+        }
+        if i > run_start {
+            if pending_dash {
+                out.push_byte(45u8)
+                pending_dash = false
+            }
+            out.push_bytes(raw[run_start..i])
+        }
+        if i >= n {
+            break
+        }
+        let mapped = slug_byte(raw[i])
+        if mapped == 45u8 {
+            pending_dash = out.len() > 0u64
+        } else if mapped != 0u8 {
+            if pending_dash {
+                out.push_byte(45u8)
+                pending_dash = false
+            }
+            out.push_byte(mapped)
+        }
+        i = i + 1u64
+    }
+    if out.len() == 0u64 {
+        return "bui-id"
+    }
+    bytes_to_str(move out)
+}
+
+/// Per-document registry that keeps heading anchors unique: repeats get `-1`, `-2`, ... suffixes.
+/// Single map tracks both presence (key exists) and next suffix number for that base.
+priv struct HeadingIds {
+    next_suffix: Map<str, u64>,
+}
+
+priv fn new_heading_ids() -> HeadingIds {
+    HeadingIds { next_suffix: Map.new() }
+}
+
+/// Shared by `render_markdown` and `extract_toc` so TOC links always match rendered heading ids.
+/// `plain` is `heading_plain_text(body)`, so link URLs never leak into anchors.
+priv fn assign_heading_id(mut ids: HeadingIds, plain: str) -> str {
+    let base = slugify_heading(plain)
+    if !ids.next_suffix.contains(base) {
+        ids.next_suffix.insert(base.clone(), 1u64)
+        return base
+    }
+    let n = ids.next_suffix.get(base) ?? 1u64
+    let candidate = "${base}-${n}"
+    while ids.next_suffix.contains(candidate) {
+        n = n + 1u64
+        candidate = "${base}-${n}"
+    }
+    ids.next_suffix.insert(base.clone(), n + 1u64)
+    ids.next_suffix.insert(candidate.clone(), 1u64)
+    candidate
+}
+
+/// Returns the trimmed heading text after the `#` markers of a line whose `heading_level` is `level`.
+priv fn heading_body(line: str, level: u64) -> str {
+    let raw: [u8] = line
+    let b = trim_bounds(raw[(level + 1u64)..raw.len()])
+    line[(level + 1u64 + b.0)..(level + 1u64 + b.1)]
+}
+
+priv fn push_heading(mut out: std.bytes.Bytes, line: str, level: u64, offset: u64, mut ids: HeadingIds) {
+    let body = heading_body(line, level)
+    let anchor = assign_heading_id(mut ids, heading_plain_text(body))
+    let tag_level = effective_heading_level(level, offset)
+    out.push_str("<h")
+    out.push_u64(tag_level)
+    out.push_str(" id=\"")
+    out.push_str(anchor)
+    out.push_str("\">")
+    push_inline_into(mut out, body)
+    out.push_str("</h")
+    out.push_u64(tag_level)
+    out.push_str(">\n")
+}
+
+priv fn push_fenced_open(mut out: std.bytes.Bytes, lang: str, plain_code: bool) {
+    if !plain_code {
+        push_code_block_open(mut out, lang)
+        return
+    }
+    if lang.is_empty() {
+        out.push_str("<pre><code>")
+    } else {
+        out.push_str("<pre><code class=\"language-")
+        bloodui.core.push_sanitized_id(mut out, lang)
+        out.push_str("\">")
+    }
+}
+
+priv fn consume_fenced_code(lines: [str], start: u64, plain_code: bool, mut out: std.bytes.Bytes) -> u64 {
+    let lang = fence_language(lines[start])
+    push_fenced_open(mut out, lang, plain_code)
+    let i = start + 1u64
+    let first = true
+    while i < lines.len() && !is_fence_line(lines[i]) {
+        if !first {
+            out.push_byte(10u8)
+        }
+        bloodui.core.push_escaped_html(mut out, lines[i])
+        first = false
+        i = i + 1u64
+    }
+    if plain_code {
+        out.push_str("</code></pre>\n")
+    } else {
+        out.push_str("</code></pre></div>\n")
+    }
+    if i < lines.len() { i + 1u64 } else { i }
+}
+
+priv fn consume_ul(lines: [str], start: u64, mut out: std.bytes.Bytes) -> u64 {
+    out.push_str("<ul>\n")
+    let i = start
+    while i < lines.len() && is_ul_line(lines[i]) {
+        let ln = lines[i]
+        out.push_str("<li>")
+        push_inline_into(mut out, ln[2u64..ln.len()])
+        out.push_str("</li>\n")
+        i = i + 1u64
+    }
+    out.push_str("</ul>\n")
+    i
+}
+
+priv fn consume_ol(lines: [str], start: u64, mut out: std.bytes.Bytes) -> u64 {
+    out.push_str("<ol>\n")
+    let i = start
+    while i < lines.len() {
+        let ln = lines[i]
+        let plen = ol_prefix_len(ln)
+        if plen == 0u64 {
+            break
+        }
+        out.push_str("<li>")
+        push_inline_into(mut out, ln[plen..ln.len()])
+        out.push_str("</li>\n")
+        i = i + 1u64
+    }
+    out.push_str("</ol>\n")
+    i
+}
+
+@inline(always)
+priv fn md_ascii_lower(b: u8) -> u8 {
+    if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
+}
+
+priv fn eq_ascii_icase(raw: [u8], s: u64, e: u64, lower_target: [u8]) -> bool {
+    if e - s != lower_target.len() {
+        return false
+    }
+    let i: u64 = 0u64
+    while i < lower_target.len() {
+        if md_ascii_lower(raw[s + i]) != lower_target[i] {
+            return false
+        }
+        i = i + 1u64
+    }
+    true
+}
+
+priv fn parse_admonition_marker(line: str) -> Option<AdmonitionKind> {
+    let raw: [u8] = line
+    let b = trim_bounds(raw)
+    if b.1 - b.0 < 6u64 || raw[b.0] != 91u8 || raw[b.0 + 1u64] != 33u8 {
+        return .None
+    }
+    if eq_ascii_icase(raw, b.0, b.1, "[!note]") {
+        return .Some(.Note)
+    }
+    if eq_ascii_icase(raw, b.0, b.1, "[!tip]") {
+        return .Some(.Tip)
+    }
+    if eq_ascii_icase(raw, b.0, b.1, "[!warning]") {
+        return .Some(.Warning)
+    }
+    if eq_ascii_icase(raw, b.0, b.1, "[!danger]") {
+        return .Some(.Danger)
+    }
+    .None
+}
+
+priv fn admonition_meta(kind: AdmonitionKind) -> (str, str, str) {
+    match kind {
+        .Note => ("info", "note", "Note")
+        .Tip => ("success", "note", "Tip")
+        .Warning => ("warning", "alert", "Warning")
+        .Danger => ("danger", "alert", "Danger")
+    }
+}
+
+priv fn consume_admonition_para(lines: [str], start: u64, mut out: std.bytes.Bytes) -> u64 {
+    let i = start
+    while i < lines.len() && is_bq_line(lines[i]) && is_blank_line(bq_line_body(lines[i])) {
+        i = i + 1u64
+    }
+    if i >= lines.len() || !is_bq_line(lines[i]) {
+        return i
+    }
+    let p_start = i
+    let p_end = i + 1u64
+    while p_end < lines.len() && is_bq_line(lines[p_end]) && !is_blank_line(bq_line_body(lines[p_end])) {
+        p_end = p_end + 1u64
+    }
+    out.push_str("<p>")
+    if p_end == p_start + 1u64 {
+        let part = bq_line_body(lines[p_start])
+        let pb = trim_bounds(part)
+        push_inline_into(mut out, part[pb.0..pb.1])
+    } else {
+        let buf = std.bytes.Bytes.with_capacity(128u64)
+        let k = p_start
+        while k < p_end {
+            if k > p_start {
+                buf.push_str(" ")
+            }
+            let part = bq_line_body(lines[k])
+            let praw: [u8] = part
+            let pb = trim_bounds(praw)
+            buf.push_bytes(praw[pb.0..pb.1])
+            k = k + 1u64
+        }
+        push_inline_into(mut out, bytes_to_str(move buf))
+    }
+    out.push_str("</p>")
+    p_end
+}
+
+priv fn consume_admonition(lines: [str], start: u64, kind: AdmonitionKind, mut out: std.bytes.Bytes) -> u64 {
+    let meta = admonition_meta(kind)
+    out.push_str("<div class=\"bui-alert bui-alert--")
+    out.push_str(meta.0)
+    out.push_str("\" data-tone=\"")
+    out.push_str(meta.0)
+    out.push_str("\" role=\"")
+    out.push_str(meta.1)
+    out.push_str("\"><p class=\"bui-alert-title\">")
+    out.push_str(meta.2)
+    out.push_str("</p>")
+    let i = start + 1u64
+    while i < lines.len() && is_bq_line(lines[i]) {
+        i = consume_admonition_para(lines, i, mut out)
+    }
+    out.push_str("</div>\n")
+    i
+}
+
+priv fn consume_blockquote(lines: [str], start: u64, mut out: std.bytes.Bytes) -> u64 {
+    let first_body = bq_line_body(lines[start])
+    match parse_admonition_marker(first_body) {
+        .Some(kind) => return consume_admonition(lines, start, kind, mut out)
+        .None => {}
+    }
+    let end = start + 1u64
+    while end < lines.len() && is_bq_line(lines[end]) {
+        end = end + 1u64
+    }
+    out.push_str("<blockquote><p>")
+    if end == start + 1u64 {
+        push_inline_into(mut out, first_body)
+    } else {
+        let buf = std.bytes.Bytes.with_capacity(128u64)
+        let i = start
+        while i < end {
+            if i > start {
+                buf.push_str(" ")
+            }
+            buf.push_str(bq_line_body(lines[i]))
+            i = i + 1u64
+        }
+        push_inline_into(mut out, bytes_to_str(move buf))
+    }
+    out.push_str("</p></blockquote>\n")
+    end
+}
+
+priv fn consume_paragraph(lines: [str], start: u64, mut out: std.bytes.Bytes) -> u64 {
+    let end = start + 1u64
+    while end < lines.len() && !is_block_boundary(lines[end]) {
+        end = end + 1u64
+    }
+    out.push_str("<p>")
+    if end == start + 1u64 {
+        let ln = lines[start]
+        let b = trim_bounds(ln)
+        if b.1 > b.0 {
+            push_inline_into(mut out, ln[b.0..b.1])
+        }
+    } else {
+        let buf = std.bytes.Bytes.with_capacity(256u64)
+        let i = start
+        while i < end {
+            if i > start {
+                buf.push_str(" ")
+            }
+            let raw: [u8] = lines[i]
+            let b = trim_bounds(raw)
+            if b.1 > b.0 {
+                buf.push_bytes(raw[b.0..b.1])
+            }
+            i = i + 1u64
+        }
+        push_inline_into(mut out, bytes_to_str(move buf))
+    }
+    out.push_str("</p>\n")
+    end
+}
+
+priv fn step_block(lines: [str], idx: u64, opts: MarkdownOptions, mut out: std.bytes.Bytes, mut ids: HeadingIds) -> u64 {
+    let line = lines[idx]
+    let raw: [u8] = line
+    if raw.len() == 0u64 {
+        return idx + 1u64
+    }
+    if !may_be_block_starter(raw[0u64]) {
+        return consume_paragraph(lines, idx, mut out)
+    }
+    if is_blank_line(line) {
+        return idx + 1u64
+    }
+    if is_fence_line(line) {
+        return consume_fenced_code(lines, idx, opts.plain_code, mut out)
+    }
+    let h = heading_level(line)
+    if h > 0u64 {
+        push_heading(mut out, line, h, opts.heading_offset, mut ids)
+        return idx + 1u64
+    }
+    if is_hr_line(line) {
+        out.push_str("<hr/>\n")
+        return idx + 1u64
+    }
+    if is_ul_line(line) {
+        return consume_ul(lines, idx, mut out)
+    }
+    if ol_prefix_len(line) > 0u64 {
+        return consume_ol(lines, idx, mut out)
+    }
+    if is_bq_line(line) {
+        return consume_blockquote(lines, idx, mut out)
+    }
+    consume_paragraph(lines, idx, mut out)
+}
+
+/// Renders Markdown to XSS-safe HTML using configurable options (`plain_code`, `heading_offset`, and UTF-8-safe `max_bytes` input cap).
+pub fn render_markdown_with_options(md: str, opts: MarkdownOptions) -> str {
+    let raw: [u8] = md
+    let cap_len = utf8_truncation_len(raw, opts.max_bytes)
+    if cap_len == 0u64 {
+        return ""
+    }
+    let src = if cap_len < raw.len() { md[0u64..cap_len] } else { md }
+    let lines_vec = split_lines(src)
+    let lines = lines_vec.view_of()
+    let out = std.bytes.Bytes.with_capacity(cap_len * 2u64 + 128u64)
+    let ids = new_heading_ids()
+    let i: u64 = 0u64
+    while i < lines.len() {
+        i = step_block(lines, i, opts, mut out, mut ids)
+    }
+    bytes_to_str(move out)
+}
+
+/// Renders Markdown to XSS-safe HTML with zero raw HTML passthrough, unique anchor headings, copyable code blocks, admonitions, and sanitized links.
+pub fn render_markdown(md: str) -> str {
+    render_markdown_with_options(md, MarkdownOptions {})
+}

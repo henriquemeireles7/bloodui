@@ -1,0 +1,155 @@
+namespace bloodui.site
+
+/// Configuration for `render_app_shell`.
+@derive(Eq, Show)
+pub struct AppShellConfig {
+    pub title: str = ""
+    pub preset: bloodui.themes.ThemePresetId = .Paper
+    pub custom_theme: Option<bloodui.themes.ThemeTokens> = .None
+    pub default_mode: Option<bloodui.themes.ThemeMode> = .None
+    pub css_prefix: str = "bui"
+    pub app_id: str = ""
+    pub storage_key: str = "bui-theme"
+    pub lang: str = "en"
+    pub skip_label: str = "Skip to content"
+    pub theme_toggle_label: str = "Theme"
+    pub macos_chrome: bool = false
+    pub nav_html: str = ""
+    pub body_html: str = ""
+    pub extra_html: str = ""
+}
+
+@inline(always)
+priv fn is_storage_key_byte(b: u8) -> bool {
+    (b >= 48u8 && b <= 57u8)
+        || (b >= 65u8 && b <= 90u8)
+        || (b >= 97u8 && b <= 122u8)
+        || b == 45u8
+        || b == 95u8
+        || b == 46u8
+        || b == 58u8
+}
+
+priv fn sanitize_storage_key(raw_key: str) -> str {
+    let raw: [u8] = raw_key
+    let n = raw.len()
+    if n == 0u64 || n > 64u64 {
+        return "bui-theme"
+    }
+    let i: u64 = 0u64
+    while i < n {
+        if !is_storage_key_byte(raw[i]) {
+            return "bui-theme"
+        }
+        i = i + 1u64
+    }
+    raw_key.clone()
+}
+
+priv fn sanitize_html_lang(raw_lang: str) -> str {
+    let raw: [u8] = raw_lang
+    let n = raw.len()
+    if n == 0u64 || n > 16u64 {
+        return "en"
+    }
+    let i: u64 = 0u64
+    while i < n {
+        let b = raw[i]
+        let ok = (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 45u8
+        if !ok {
+            return "en"
+        }
+        i = i + 1u64
+    }
+    raw_lang.clone()
+}
+
+/// Renders a lightweight, CSP-friendly theme toggle script wired to `[data-bui-theme-toggle]`,
+/// persisting theme preference under sanitized `storage_key` and syncing `aria-pressed`.
+pub fn render_theme_toggle_script(storage_key: str, default_mode: bloodui.themes.ThemeMode) -> str {
+    let key = sanitize_storage_key(storage_key)
+    let def_mode = theme_mode_attr(default_mode)
+    let out = std.bytes.Bytes.with_capacity(640u64 + key.len())
+    out.push_str("<script>(function(){var k='")
+    out.push_str(key)
+    out.push_str("';var r=document.documentElement;var s=null;try{s=localStorage.getItem(k);}catch(e){}var m=s||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'")
+    out.push_str(def_mode)
+    out.push_str("');r.setAttribute('data-theme',m);function sync(){var d=r.getAttribute('data-theme')==='dark';document.querySelectorAll('[data-bui-theme-toggle]').forEach(function(b){b.setAttribute('aria-pressed',d?'true':'false');});}sync();document.addEventListener('click',function(ev){var t=ev.target&&ev.target.closest?ev.target.closest('[data-bui-theme-toggle]'):null;if(!t)return;var next=r.getAttribute('data-theme')==='dark'?'light':'dark';r.setAttribute('data-theme',next);try{localStorage.setItem(k,next);}catch(e){}sync();});})();</script>")
+    bytes_to_str(move out)
+}
+
+priv fn resolve_shell_theme(cfg: AppShellConfig) -> (bloodui.themes.ThemeMode, str) {
+    match cfg.custom_theme {
+        .Some(t) => {
+            let mode = match cfg.default_mode {
+                .Some(m) => m
+                .None => t.default_mode
+            }
+            (mode, bloodui.themes.emit_custom_theme_css_with_prefix(t, cfg.css_prefix))
+        }
+        .None => {
+            let mode = match cfg.default_mode {
+                .Some(m) => m
+                .None => bloodui.themes.preset_tokens(cfg.preset).default_mode
+            }
+            (mode, bloodui.themes.emit_theme_css_with_prefix(cfg.preset, cfg.css_prefix))
+        }
+    }
+}
+
+priv fn push_shell_header(mut out: std.bytes.Bytes, cfg: AppShellConfig, is_dark: bool) {
+    let skip_lbl = if cfg.skip_label.is_empty() { "Skip to content" } else { cfg.skip_label }
+    let toggle_lbl = if cfg.theme_toggle_label.is_empty() { "Theme" } else { cfg.theme_toggle_label }
+    out.push_str("<a class=\"bui-skip\" href=\"#bui-app-main\">")
+    bloodui.core.push_escaped_html(mut out, skip_lbl)
+    out.push_str("</a><header class=\"bui-app-header\"><nav class=\"bui-app-nav\" aria-label=\"Primary\">")
+    out.push_str(cfg.nav_html)
+    out.push_str("</nav><button type=\"button\" class=\"bui-btn bui-mo-press\" data-bui-theme-toggle aria-label=\"Toggle color theme\" aria-pressed=\"")
+    out.push_str(if is_dark { "true" } else { "false" })
+    out.push_str("\"><svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"4\"/><path d=\"M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41\"/></svg><span>")
+    bloodui.core.push_escaped_html(mut out, toggle_lbl)
+    out.push_str("</span></button></header>")
+}
+
+/// Renders a complete, accessible, light/dark-aware HTML5 application shell supporting
+/// starter presets or custom `ThemeTokens`, custom CSS variable prefixes, skip link,
+/// sticky header with theme toggle, `<main>`, and an optional extra/support slot.
+pub fn render_app_shell(cfg: AppShellConfig) -> str {
+    let resolved = resolve_shell_theme(cfg)
+    let mode = resolved.0
+    let css = resolved.1
+    let is_dark = match mode {
+        .Dark => true
+        .Light => false
+    }
+    let lang = sanitize_html_lang(cfg.lang)
+    let script = render_theme_toggle_script(cfg.storage_key, mode)
+    let cap = 1024u64 + cfg.title.len() + css.len() + cfg.nav_html.len() + cfg.body_html.len() + cfg.extra_html.len() + script.len()
+    let out = std.bytes.Bytes.with_capacity(cap)
+    out.push_str("<!doctype html><html lang=\"")
+    out.push_str(lang)
+    out.push_str("\" data-theme=\"")
+    out.push_str(theme_mode_attr(mode))
+    out.push_str("\"")
+    if cfg.macos_chrome {
+        out.push_str(" class=\"bui-macos\"")
+    }
+    if !cfg.app_id.is_empty() {
+        out.push_str(" data-app=\"")
+        bloodui.core.push_sanitized_id(mut out, cfg.app_id)
+        out.push_str("\"")
+    }
+    out.push_str("><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>")
+    bloodui.core.push_escaped_html(mut out, cfg.title)
+    out.push_str("</title><style>")
+    out.push_str(css)
+    out.push_str("</style></head><body>")
+    push_shell_header(mut out, cfg, is_dark)
+    out.push_str("<main id=\"bui-app-main\" class=\"bui-app-main bui-mo-stagger\" tabindex=\"-1\">")
+    out.push_str(cfg.body_html)
+    out.push_str("</main>")
+    out.push_str(cfg.extra_html)
+    out.push_str(script)
+    out.push_str("</body></html>")
+    bytes_to_str(move out)
+}

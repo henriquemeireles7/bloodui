@@ -1,0 +1,375 @@
+namespace bloodui.site
+
+/// One h2/h3 heading in an on-page docs table of contents.
+@derive(Eq, Show)
+pub struct TocEntry {
+    pub level: u64
+    pub text: str
+    pub id: str
+}
+
+/// Byte range of the text inside one inline marker, plus the index just past the marker and whether it can nest inline markers.
+priv struct PlainSpan {
+    start: u64,
+    end: u64,
+    next: u64,
+    recurse_strong: bool,
+    recurse_em: bool,
+}
+
+priv fn plain_find(raw: [u8], from: u64, target: u8, mut exhausted: bool) -> Option<u64> {
+    if exhausted {
+        return .None
+    }
+    let found = find_byte_from(raw, from, target)
+    if found is .None {
+        exhausted = true
+    }
+    found
+}
+
+priv fn plain_code_span(raw: [u8], pos: u64, mut st: InlineScanState) -> Option<PlainSpan> {
+    if plain_find(raw, pos + 1u64, 96u8, mut st.no_tick) is .Some(end) {
+        return .Some(PlainSpan { start: pos + 1u64, end: end, next: end + 1u64, recurse_strong: false, recurse_em: false })
+    }
+    .None
+}
+
+/// Uses the cached bracket lookups from `render_markdown` so `[[[[...]` stays linear.
+priv fn plain_link_span(raw: [u8], pos: u64, mut st: InlineScanState) -> Option<PlainSpan> {
+    if st.no_rparen {
+        return .None
+    }
+    if find_link_rbracket(raw, pos + 1u64, mut st) is .Some(close) {
+        if close + 1u64 < raw.len() && raw[close + 1u64] == 40u8 {
+            if find_link_rparen(raw, close + 2u64, mut st) is .Some(paren) {
+                return .Some(PlainSpan { start: pos + 1u64, end: close, next: paren + 1u64, recurse_strong: false, recurse_em: false })
+            }
+        }
+    }
+    .None
+}
+
+priv fn plain_strong_span(raw: [u8], pos: u64, ctx: InlineCtx, mut st: InlineScanState) -> Option<PlainSpan> {
+    if !ctx.allow_strong || ctx.depth >= MAX_INLINE_DEPTH || st.no_dstar || pos + 2u64 >= raw.len() || raw[pos + 1u64] != 42u8 {
+        return .None
+    }
+    match find_double_star(raw, pos + 2u64) {
+        .Some(end) => {
+            if end > pos + 2u64 {
+                return .Some(PlainSpan { start: pos + 2u64, end: end, next: end + 2u64, recurse_strong: true, recurse_em: false })
+            }
+        }
+        .None => { st.no_dstar = true }
+    }
+    .None
+}
+
+priv fn plain_em_span(raw: [u8], pos: u64, ctx: InlineCtx, mut st: InlineScanState) -> Option<PlainSpan> {
+    if !ctx.allow_em || ctx.depth >= MAX_INLINE_DEPTH {
+        return .None
+    }
+    if plain_find(raw, pos + 1u64, 42u8, mut st.no_star) is .Some(end) {
+        if end > pos + 1u64 {
+            return .Some(PlainSpan { start: pos + 1u64, end: end, next: end + 1u64, recurse_strong: false, recurse_em: true })
+        }
+    }
+    .None
+}
+
+/// Matches the inline marker at `pos` with the same precedence `render_markdown` uses (code, link, strong, em).
+priv fn plain_marker_span(raw: [u8], pos: u64, ctx: InlineCtx, mut st: InlineScanState) -> Option<PlainSpan> {
+    let b = raw[pos]
+    if b == 96u8 {
+        return plain_code_span(raw, pos, mut st)
+    }
+    if b == 91u8 {
+        return plain_link_span(raw, pos, mut st)
+    }
+    if b != 42u8 {
+        return .None
+    }
+    match plain_strong_span(raw, pos, ctx, mut st) {
+        .Some(span) => .Some(span)
+        .None => plain_em_span(raw, pos, ctx, mut st)
+    }
+}
+
+@inline(always)
+priv fn is_plain_marker_byte(b: u8) -> bool {
+    b == 96u8 || b == 91u8 || b == 42u8
+}
+
+priv fn find_first_plain_marker(raw: [u8]) -> u64 {
+    let n = raw.len()
+    let i: u64 = 0u64
+    while i < n {
+        if is_plain_marker_byte(raw[i]) {
+            return i
+        }
+        i = i + 1u64
+    }
+    n
+}
+
+priv fn push_heading_plain_sub(mut out: std.bytes.Bytes, sub: [u8], next_ctx: InlineCtx) {
+    let first = find_first_plain_marker(sub)
+    if first == sub.len() {
+        out.push_bytes(sub)
+        return
+    }
+    if first > 0u64 {
+        out.push_bytes(sub[0u64..first])
+    }
+    push_heading_plain_ctx(mut out, sub[first..sub.len()], next_ctx)
+}
+
+priv fn push_heading_plain_ctx(mut out: std.bytes.Bytes, raw: [u8], ctx: InlineCtx) {
+    let n = raw.len()
+    let st = new_inline_scan_state()
+    let pos: u64 = 0u64
+    while pos < n {
+        let run_start = pos
+        while pos < n && !is_plain_marker_byte(raw[pos]) {
+            pos = pos + 1u64
+        }
+        if pos > run_start {
+            out.push_bytes(raw[run_start..pos])
+        }
+        if pos >= n {
+            break
+        }
+        match plain_marker_span(raw, pos, ctx, mut st) {
+            .Some(span) => {
+                if span.end > span.start {
+                    if span.recurse_strong {
+                        let next_ctx = InlineCtx { depth: ctx.depth + 1u64, allow_strong: false, allow_em: ctx.allow_em }
+                        push_heading_plain_sub(mut out, raw[span.start..span.end], next_ctx)
+                    } else if span.recurse_em {
+                        let next_ctx = InlineCtx { depth: ctx.depth + 1u64, allow_strong: ctx.allow_strong, allow_em: false }
+                        push_heading_plain_sub(mut out, raw[span.start..span.end], next_ctx)
+                    } else {
+                        out.push_bytes(raw[span.start..span.end])
+                    }
+                }
+                pos = span.next
+            }
+            .None => {
+                out.push_byte(raw[pos])
+                pos = pos + 1u64
+            }
+        }
+    }
+}
+
+priv fn heading_plain_text_slice(src: str, raw: [u8], lo: u64, hi: u64) -> str {
+    let slice = raw[lo..hi]
+    let first = find_first_plain_marker(slice)
+    if first == slice.len() {
+        return src[lo..hi].clone()
+    }
+    let out = std.bytes.Bytes.with_capacity(slice.len())
+    if first > 0u64 {
+        out.push_bytes(slice[0u64..first])
+    }
+    push_heading_plain_ctx(mut out, slice[first..slice.len()], root_inline_ctx())
+    bytes_to_str(move out)
+}
+
+/// Returns heading text with inline Markdown markers removed (unescaped; escape at render time).
+priv fn heading_plain_text(body: str) -> str {
+    let raw: [u8] = body
+    heading_plain_text_slice(body, raw, 0u64, raw.len())
+}
+
+@inline(always)
+priv fn is_fence_slice(raw: [u8], start: u64, end: u64) -> bool {
+    let s = start
+    while s < end && (raw[s] == 32u8 || raw[s] == 9u8) {
+        s = s + 1u64
+    }
+    end - s >= 3u64 && raw[s] == 96u8 && raw[s + 1u64] == 96u8 && raw[s + 2u64] == 96u8
+}
+
+@inline(always)
+priv fn heading_level_slice(raw: [u8], start: u64, end: u64) -> u64 {
+    let hashes: u64 = 0u64
+    while start + hashes < end && hashes < 4u64 && raw[start + hashes] == 35u8 {
+        hashes = hashes + 1u64
+    }
+    if hashes > 0u64 && start + hashes < end && raw[start + hashes] == 32u8 {
+        hashes
+    } else {
+        0u64
+    }
+}
+
+priv fn is_non_blank_text(s: str) -> bool {
+    let raw: [u8] = s
+    if raw.len() == 0u64 {
+        return false
+    }
+    if raw[0u64] > 32u8 {
+        return true
+    }
+    !is_blank_line(s)
+}
+
+priv fn push_toc_heading(
+    md: str,
+    raw: [u8],
+    start: u64,
+    end: u64,
+    mut ids: HeadingIds,
+    mut entries: Vec<TocEntry>,
+) {
+    let level = heading_level_slice(raw, start, end)
+    if level == 0u64 {
+        return
+    }
+    let body_start = start + level + 1u64
+    let b = trim_bounds(raw[body_start..end])
+    let text = heading_plain_text_slice(md, raw, body_start + b.0, body_start + b.1)
+    let id = assign_heading_id(mut ids, text)
+    if (level == 2u64 || level == 3u64) && is_non_blank_text(text) {
+        entries.push(TocEntry { level: level, text: move text, id: move id })
+    }
+}
+
+/// Extracts non-empty h2 and h3 headings (skipping fenced code) with ids identical to the ones `render_markdown` emits.
+pub fn extract_toc(md: str) -> Vec<TocEntry> {
+    let raw: [u8] = md
+    let n = utf8_truncation_len(raw, MAX_MARKDOWN_BYTES)
+    let ids = new_heading_ids()
+    let entries: Vec<TocEntry> = Vec.with_capacity(32u64)
+    let in_fence = false
+    let start: u64 = 0u64
+    while start < n {
+        let nl = std.bytes.find_byte(raw, start, n, 10u8)
+        let end = if nl > start && raw[nl - 1u64] == 13u8 { nl - 1u64 } else { nl }
+        if end > start {
+            let first = raw[start]
+            if (first == 96u8 || first == 32u8 || first == 9u8) && is_fence_slice(raw, start, end) {
+                in_fence = !in_fence
+            } else if !in_fence && first == 35u8 {
+                push_toc_heading(md, raw, start, end, mut ids, mut entries)
+            }
+        }
+        start = nl + 1u64
+    }
+    entries
+}
+
+@inline(always)
+priv fn push_toc_item_prefix(mut out: std.bytes.Bytes, prefix: str, entry: TocEntry, suffix: str) {
+    out.push_str(prefix)
+    bloodui.core.push_sanitized_id(mut out, entry.id)
+    out.push_str("\">")
+    bloodui.core.push_escaped_html(mut out, entry.text)
+    out.push_str(suffix)
+}
+
+@derive(Copy, Eq)
+priv enum TocListState {
+    Root
+    InItem
+    InSublist
+}
+
+priv fn step_toc_list(mut out: std.bytes.Bytes, state: TocListState, entry: TocEntry) -> TocListState {
+    if entry.level == 3u64 {
+        match state {
+            .Root => {
+                push_toc_item_prefix(mut out, "<li><a class=\"bui-docs-toc-link\" href=\"#", entry, "</a></li>")
+                return .Root
+            }
+            .InItem => {
+                push_toc_item_prefix(mut out, "<ul class=\"bui-docs-toc-sublist\"><li><a class=\"bui-docs-toc-link\" href=\"#", entry, "</a></li>")
+                return .InSublist
+            }
+            .InSublist => {
+                push_toc_item_prefix(mut out, "<li><a class=\"bui-docs-toc-link\" href=\"#", entry, "</a></li>")
+                return .InSublist
+            }
+        }
+    }
+    let prefix = match state {
+        .Root => "<li><a class=\"bui-docs-toc-link\" href=\"#"
+        .InItem => "</li><li><a class=\"bui-docs-toc-link\" href=\"#"
+        .InSublist => "</ul></li><li><a class=\"bui-docs-toc-link\" href=\"#"
+    }
+    push_toc_item_prefix(mut out, prefix, entry, "</a>")
+    .InItem
+}
+
+priv fn push_toc_list(mut out: std.bytes.Bytes, entries: [TocEntry]) {
+    out.push_str("<ul class=\"bui-docs-toc-list\">")
+    let state = TocListState.Root
+    for entry in entries {
+        state = step_toc_list(mut out, state, entry)
+    }
+    match state {
+        .Root => out.push_str("</ul>")
+        .InItem => out.push_str("</li></ul>")
+        .InSublist => out.push_str("</ul></li></ul>")
+    }
+}
+
+priv fn toc_label_or_default(heading_label: str) -> str {
+    if heading_label.is_empty() { "On this page" } else { heading_label.clone() }
+}
+
+priv fn push_toc_nav(mut out: std.bytes.Bytes, entries: [TocEntry], heading_label: str, show_title: bool) {
+    let label = toc_label_or_default(heading_label)
+    out.push_str("<nav aria-label=\"")
+    bloodui.core.push_escaped_attr(mut out, label)
+    out.push_str("\" class=\"bui-docs-toc\">")
+    if show_title {
+        out.push_str("<p class=\"bui-docs-toc-title\">")
+        bloodui.core.push_escaped_html(mut out, label)
+        out.push_str("</p>")
+    }
+    push_toc_list(mut out, entries)
+    out.push_str("</nav>")
+}
+
+/// Upper-bound estimate so the TOC buffer is allocated once (72 bytes of fixed markup per entry).
+priv fn toc_markup_capacity(entries: [TocEntry]) -> u64 {
+    let cap: u64 = 192u64
+    for e in entries {
+        cap = cap + e.text.len() + e.id.len() + 72u64
+    }
+    cap
+}
+
+/// Renders a `<nav class="bui-docs-toc">` with h3 entries nested under their h2; returns "" for no entries.
+pub fn render_docs_toc(entries: [TocEntry], heading_label: str) -> str {
+    if entries.len() == 0u64 {
+        return ""
+    }
+    let out = std.bytes.Bytes.with_capacity(toc_markup_capacity(entries))
+    push_toc_nav(mut out, entries, heading_label, true)
+    bytes_to_str(move out)
+}
+
+/// Pushes the collapsible `<details>` TOC shown above docs content below 1024px.
+priv fn push_docs_toc_disclosure(mut out: std.bytes.Bytes, entries: [TocEntry], heading_label: str) {
+    if entries.len() == 0u64 {
+        return
+    }
+    out.push_str("<details class=\"bui-docs-toc-disclosure\"><summary>")
+    bloodui.core.push_escaped_html(mut out, toc_label_or_default(heading_label))
+    out.push_str("</summary>")
+    push_toc_nav(mut out, entries, heading_label, false)
+    out.push_str("</details>")
+}
+
+/// Pushes the sticky right-column TOC shown at 1024px and wider.
+priv fn push_docs_toc_rail(mut out: std.bytes.Bytes, entries: [TocEntry], heading_label: str) {
+    if entries.len() == 0u64 {
+        return
+    }
+    out.push_str("<div class=\"bui-docs-toc-rail\">")
+    push_toc_nav(mut out, entries, heading_label, true)
+    out.push_str("</div>")
+}

@@ -1,0 +1,408 @@
+namespace bloodui.registry_parity
+
+// registry/sections/{markdown,seo}.blood vs packages/site markdown.blood and
+// seo.blood. The implementations and signatures differ (the site renderer
+// supports more Markdown and richer SEO configs), so both copies are held to
+// the same safety properties on the same hostile input.
+
+priv fn hostile_markdown() -> Vec<str> {
+    let all: Vec<str> = [
+        "[x](javascript:alert(1))", "[x](JaVaScRiPt:alert(1))", "[x](  javascript:alert(1))", "[x](data:text/html,<script>alert(1)</script>)",
+        "[x](vbscript:msgbox(1))", "[x](\"onmouseover=\"alert(1))", "[x](http://ok.example \"t\" onmouseover=\"alert(1))",
+        "![x](javascript:alert(1))", "[a](//evil.example)", "[a](\\\\evil.example)", "[x](java\nscript:alert(1))",
+        "<script>alert(1)</script>", "<a href=\"javascript:alert(1)\">x</a>", "```html\n<script>alert(1)</script>\n```",
+        "```\nunterminated <script>", "`<script>`", "**<img src=x onerror=alert(1)>**", "# <svg onload=alert(1)>",
+        "## \"onmouseover=\"x\n### ' onfocus='x", "> <script>alert(1)</script>", "- <img src=x onerror=alert(1)>\n- [ok](/docs)",
+        "1. [x](javascript:alert(1))", "***\n---\n___", "*a **b `c` d** e*",
+    ]
+    for t in hostile_texts() {
+        all.push(t.clone())
+    }
+    all.push(repeat_str("[[(`*", 400u64))
+    all.push(repeat_str("> - # [x](javascript:alert(1))\n", 200u64))
+    all
+}
+
+priv fn assert_no_ctrl(text: str) {
+    let raw: [u8] = text
+    for b in raw {
+        assert b >= 32u8 || b == 10u8
+        assert b != 127u8
+    }
+}
+
+priv fn assert_json_ld_safe(html: str) {
+    let open = "<script type=\"application/ld+json\">"
+    assert std.text.starts_with(html, open)
+    assert std.text.ends_with(html, "}</script>")
+    let inner = html[open.len()..html.len() - 9u64].clone()
+    assert !inner.contains("<") && !inner.contains(">")
+    assert !inner.contains("\u{2028}") && !inner.contains("\u{2029}")
+    assert !inner.contains("\"url\":\"#\"")
+    // JSON only requires C0 escapes; DEL (0x7f) is legal raw JSON in both copies.
+    let raw: [u8] = inner
+    for b in raw {
+        assert b >= 32u8
+    }
+    let lo = ascii_lower_str(inner)
+    assert !lo.contains(":\"javascript:") && !lo.contains(":\"data:") && !lo.contains(":\"vbscript:")
+}
+
+priv fn assert_sitemap_safe(xml: str) {
+    let lo = ascii_lower_str(xml)
+    assert !lo.contains("<script") && !lo.contains("<img") && !lo.contains("<svg")
+    assert !lo.contains("<loc>#</loc>") && !lo.contains("<loc></loc>")
+    assert !lo.contains("<loc>javascript:") && !lo.contains("<loc>data:") && !lo.contains("<loc>vbscript:") && !lo.contains("<loc>file:")
+    let raw: [u8] = xml
+    for b in raw {
+        assert b >= 32u8 || b == 9u8 || b == 10u8 || b == 13u8
+    }
+}
+
+priv fn assert_robots_safe(txt: str) {
+    assert_no_ctrl(txt)
+    for line in std.text.lines(txt) {
+        let ok = line.is_empty() || std.text.starts_with(line, "User-agent: ") || std.text.starts_with(line, "Allow: ")
+            || std.text.starts_with(line, "Disallow: ") || std.text.starts_with(line, "Sitemap: ")
+        assert ok
+        assert line != "Disallow: " && line != "Allow: " && line != "Sitemap: #"
+        let lo = ascii_lower_str(line)
+        assert !std.text.starts_with(lo, "sitemap: javascript:") && !std.text.starts_with(lo, "sitemap: data:")
+    }
+}
+
+priv fn find_unescaped_llms_close(line: str) -> u64 {
+    let raw: [u8] = line
+    let n = raw.len()
+    let i: u64 = 3u64
+    while i < n {
+        let b = raw[i]
+        if b == 92u8 {
+            // Every backslash in a title is escaped, so skip the escaped pair.
+            assert i + 1u64 < n
+            i = i + 2u64
+        } else if b == 93u8 {
+            assert i + 1u64 < n && raw[i + 1u64] == 40u8
+            return i
+        } else {
+            assert b != 91u8
+            i = i + 1u64
+        }
+    }
+    0u64
+}
+
+priv fn assert_llms_safe(txt: str, max_headings: u64) {
+    assert_no_ctrl(txt)
+    let headings: u64 = 0u64
+    for line in std.text.lines(txt) {
+        let raw: [u8] = line
+        let lo: u64 = 0u64
+        while lo < raw.len() && raw[lo] == 32u8 {
+            lo = lo + 1u64
+        }
+        if lo < raw.len() && raw[lo] == 35u8 {
+            // Only unindented H1 (# ) or H2 (## ) section headers emitted by the renderer.
+            assert lo == 0u64
+            headings = headings + 1u64
+        }
+        if std.text.starts_with(line, "- [") {
+            let at = find_unescaped_llms_close(line)
+            assert at >= 3u64
+            let target = ascii_lower_str(line[at + 2u64..line.len()].clone())
+            assert !std.text.starts_with(target, "javascript:") && !std.text.starts_with(target, "data:")
+            assert !std.text.starts_with(target, "vbscript:") && !std.text.starts_with(target, "#)") && !std.text.starts_with(target, ")")
+        }
+    }
+    assert headings <= max_headings
+}
+
+priv fn check_seo(s: str, u: str, k: u64) {
+    let reg = render_seo_head(SeoMeta {
+        title: s.clone(), description: s.clone(), canonical_url: u.clone(), og_image: u.clone(), og_type: s.clone(),
+        site_name: s.clone(), noindex: k % 2u64 == 0u64,
+    })
+    let lib = bloodui.site.render_open_graph_tags(bloodui.site.OpenGraphMeta {
+        title: s.clone(), description: s.clone(), og_type: s.clone(), url: u.clone(), image: u.clone(), site_name: s.clone(),
+        twitter_handle: s.clone(),
+    })
+    for head in [reg.clone(), lib.clone()] {
+        assert_html_safe(head)
+        assert !head.contains("href=\"#\"") && !head.contains("content=\"#\"")
+    }
+    assert !reg.contains("summary_large_image") || reg.contains("property=\"og:image\"")
+    assert_json_ld_safe(render_json_ld_webapp(s, s, u))
+    assert_json_ld_safe(bloodui.site.render_json_ld(bloodui.site.JsonLdDoc {
+        schema_type: s.clone(), name: s.clone(), description: s.clone(), url: u.clone(), image: u.clone(), author: s.clone(), date_published: s.clone(),
+    }))
+    assert_sitemap_safe(render_sitemap_xml([SitemapEntry { loc: u.clone(), lastmod: s.clone(), changefreq: s.clone() }, SitemapEntry { loc: "https://ok.example/" }]))
+    assert_sitemap_safe(bloodui.site.render_sitemap_xml([
+        bloodui.site.SitemapEntry { loc: u.clone(), lastmod: s.clone(), changefreq: s.clone(), priority: s.clone() },
+        bloodui.site.SitemapEntry { loc: "https://ok.example/" },
+    ]))
+    assert_robots_safe(render_robots_txt(u, [s.clone(), u.clone(), "", "\r\n"]))
+    assert_robots_safe(bloodui.site.render_robots_txt(bloodui.site.RobotsConfig {
+        user_agent: s.clone(), allow_paths: [s.clone()], disallow_paths: [s.clone(), u.clone(), "", "\r\n"], sitemap_url: u.clone(),
+    }))
+    let llms_reg = render_llms_txt(LlmsTxtConfig {
+        project_name: s.clone(),
+        tagline: s.clone(),
+        overview: s.clone(),
+        links: [LlmsDocLink { title: s.clone(), url: u.clone(), summary: s.clone() }],
+        sections: [
+            LlmsSection {
+                name: s.clone(),
+                links: [LlmsDocLink { title: s.clone(), url: u.clone(), summary: s.clone() }],
+            },
+            LlmsSection {
+                name: "Opt",
+                optional: true,
+                links: [LlmsDocLink { title: s.clone(), url: u.clone(), summary: s.clone() }],
+            },
+        ],
+    })
+    let llms_lib = bloodui.site.render_llms_txt(bloodui.site.LlmsTxtConfig {
+        project_name: s.clone(),
+        tagline: s.clone(),
+        overview: s.clone(),
+        links: [bloodui.site.LlmsDocLink { title: s.clone(), url: u.clone(), summary: s.clone() }],
+        sections: [
+            bloodui.site.LlmsSection {
+                name: s.clone(),
+                links: [bloodui.site.LlmsDocLink { title: s.clone(), url: u.clone(), summary: s.clone() }],
+            },
+            bloodui.site.LlmsSection {
+                name: "Opt",
+                optional: true,
+                links: [bloodui.site.LlmsDocLink { title: s.clone(), url: u.clone(), summary: s.clone() }],
+            },
+        ],
+    })
+    assert llms_reg == llms_lib
+    assert_llms_safe(llms_reg, 4u64)
+}
+
+test "registry and site markdown renderers are byte-identical and XSS-safe on hostile Markdown" {
+    for md in hostile_markdown() {
+        let reg = render_markdown(md)
+        let lib = bloodui.site.render_markdown(md)
+        assert reg == lib
+        assert_html_safe(reg)
+    }
+}
+
+test "registry and site markdown renderers are byte-identical for admonitions, nested inline, links, options, and 128 KiB cap" {
+    let cases: Vec<str> = [
+        "[x](javascript:alert(1))",
+        "[Blood](https://en.wikipedia.org/wiki/Blood_(language))",
+        "[sp](https://e.com/a b)",
+        "[a](([b](https://ok.com)",
+        "[a]((x) [b](https://ok.com)",
+        "- **Layer 0 (`clot`)**: x",
+        "**[docs](https://example.com)** and *see `code`*",
+        "**bold *em* and `c`**",
+        "> [!NOTE]\n> Helpful **details** with `clot`.",
+        "> [!TIP]\n> Try [docs](https://example.com).",
+        "> [!WARNING]\n> Para one.\n>\n> Para two with <script>alert(1)</script>.",
+        "> [!DANGER]\n> [x](javascript:alert(1))",
+        "> [!UNKNOWN]\n> Plain blockquote fallback.",
+        "# Heading\n\n## Heading\n\n#### Deep\n\n1. one\n2. two\n\n```blood\nlet x = 1\n```\n\n```\nplain\n```",
+    ]
+    for md in cases {
+        assert render_markdown(md) == bloodui.site.render_markdown(md)
+    }
+    assert render_markdown("[x](javascript:alert(1))") == "<p><a href=\"#\">x</a></p>\n"
+    assert render_markdown("[sp](https://e.com/a b)") == "<p><a href=\"#\">sp</a></p>\n"
+    assert render_markdown("- **Layer 0 (`clot`)**: x") == "<ul>\n<li><strong>Layer 0 (<code>clot</code>)</strong>: x</li>\n</ul>\n"
+    assert render_markdown("> [!NOTE]\n> Hi").contains("class=\"bui-alert bui-alert--info\"")
+    assert render_markdown("> [!UNKNOWN]\n> Hi") == "<blockquote><p>[!UNKNOWN] Hi</p></blockquote>\n"
+
+    let sample = "# Top\n\n#### Deep\n\n```blood\nfn a() {}\n```\n\n```\nno lang\n```"
+    let reg_opts = render_markdown_with_options(sample, MarkdownOptions { plain_code: true, heading_offset: 1u64 })
+    let lib_opts = bloodui.site.render_markdown_with_options(sample, bloodui.site.MarkdownOptions { plain_code: true, heading_offset: 1u64 })
+    assert reg_opts == lib_opts
+    assert reg_opts.contains("<h2 id=\"top\">Top</h2>")
+    assert reg_opts.contains("<h5 id=\"deep\">Deep</h5>")
+    assert reg_opts.contains("<pre><code class=\"language-blood\">fn a() {}</code></pre>")
+    assert reg_opts.contains("<pre><code>no lang</code></pre>")
+    assert !reg_opts.contains("bui-code-block")
+
+    let reg_clamp = render_markdown_with_options("# A\n\n#### B", MarkdownOptions { heading_offset: 5u64 })
+    let lib_clamp = bloodui.site.render_markdown_with_options("# A\n\n#### B", bloodui.site.MarkdownOptions { heading_offset: 5u64 })
+    assert reg_clamp == lib_clamp
+    assert reg_clamp.contains("<h6 id=\"a\">A</h6>") && reg_clamp.contains("<h6 id=\"b\">B</h6>")
+
+    assert MAX_MARKDOWN_BYTES == bloodui.site.MAX_MARKDOWN_BYTES
+    assert render_markdown_with_options("a🦊b", MarkdownOptions { max_bytes: 3u64 })
+        == bloodui.site.render_markdown_with_options("a🦊b", bloodui.site.MarkdownOptions { max_bytes: 3u64 })
+    assert render_markdown_with_options("a🦊b", MarkdownOptions { max_bytes: 3u64 }) == "<p>a</p>\n"
+
+    let big = repeat_str("0123456789abcdef0123456789abcdef\n", 4200u64)
+    assert render_markdown(big) == bloodui.site.render_markdown(big)
+}
+
+test "registry and site SEO, JSON-LD, sitemap, robots and llms.txt emitters stay safe on hostile input" {
+    let texts = hostile_texts()
+    let urls = hostile_urls()
+    let i: u64 = 0u64
+    while i < urls.len() {
+        check_seo(texts[i % texts.len()], urls[i], i)
+        i = i + 1u64
+    }
+}
+
+test "regression: registry SEO drops unsafe URLs instead of emitting # placeholders" {
+    let head = render_seo_head(SeoMeta { title: "T", description: "D", canonical_url: "javascript:alert(1)", og_image: "data:image/png;base64,x" })
+    assert !head.contains("rel=\"canonical\"") && !head.contains("og:url") && !head.contains("og:image")
+    assert head.contains("content=\"summary\"") && !head.contains("summary_large_image")
+    let ok = render_seo_head(SeoMeta { title: "T", description: "D", canonical_url: "https://ok.example/", og_image: "/og.png" })
+    assert ok.contains("<link rel=\"canonical\" href=\"https://ok.example/\"/>") && ok.contains("summary_large_image")
+    let sm = render_sitemap_xml([SitemapEntry { loc: "javascript:alert(1)" }, SitemapEntry { loc: "https://ok.example/a" }])
+    assert !sm.contains("<loc>#</loc>") && sm.contains("<loc>https://ok.example/a</loc>")
+    assert std.text.count(sm, "<url>") == 1u64
+    let rb = render_robots_txt("javascript:alert(1)", ["\r\n", ""])
+    assert rb == "User-agent: *\nAllow: /\n"
+    assert render_robots_txt("", ["/admin\r\nAllow: /"]) == "User-agent: *\nDisallow: /adminAllow: /\n"
+    let ld = render_json_ld_webapp("App", "Desc", "vbscript:x")
+    assert !ld.contains("\"url\"")
+    assert render_json_ld_webapp("App", "Desc", "https://ok.example/").contains(",\"url\":\"https://ok.example/\"}")
+}
+
+test "regression: registry markdown O(N) inline scanner matches site HTML on edge cases" {
+    let edges: Vec<str> = [
+        "",
+        "\r\n",
+        "# H1\r\n## H2\r\n- a\r\n* b\r\n---\r\n> q",
+        "`` **** *lit* **b** `c`",
+        "[]() [](a)[]() []x[a](b) [[a]](b) [[a](b)",
+        "[a]b(c) [d](e) [f](g **bold** `code`",
+        "`unclosed **bold** [ok](/a) & <tag> \"q\" 's'",
+        "[<lbl>](https://ok.dev/\"'`<>&) [x](javascript:alert(1))",
+        "```\n<x> & \"y\"",
+    ]
+    for e in edges {
+        assert render_markdown(e) == bloodui.site.render_markdown(e)
+    }
+    assert render_markdown("") == ""
+    assert render_markdown("\r\n") == ""
+    assert render_markdown("# H1\r\n## H2\r\n- a\r\n* b\r\n---\r\n> q") == "<h1 id=\"h1\">H1</h1>\n<h2 id=\"h2\">H2</h2>\n<ul>\n<li>a</li>\n<li>b</li>\n</ul>\n<hr/>\n<blockquote><p>q</p></blockquote>\n"
+    assert render_markdown("[]() [](a)[]() []x[a](b) [[a]](b) [[a](b)") == "<p><a href=\"#\"></a> <a href=\"a\"></a><a href=\"#\"></a> []x<a href=\"b\">a</a> [[a]](b) <a href=\"b\">[a</a></p>\n"
+    assert render_markdown("[a]b(c) [d](e) [f](g **bold** `code`") == "<p>[a]b(c) <a href=\"e\">d</a> [f](g <strong>bold</strong> <code>code</code></p>\n"
+    assert render_markdown("`unclosed **bold** [ok](/a) & <tag> \"q\" 's'") == "<p>`unclosed <strong>bold</strong> <a href=\"/a\">ok</a> &amp; &lt;tag&gt; &quot;q&quot; &#39;s&#39;</p>\n"
+    assert render_markdown("[<lbl>](https://ok.dev/\"'`<>&) [x](javascript:alert(1))") == "<p><a href=\"https://ok.dev/&quot;&#39;&#96;&lt;&gt;&amp;\">&lt;lbl&gt;</a> <a href=\"#\">x</a></p>\n"
+    assert render_markdown("```\n<x> & \"y\"").contains("<code class=\"language-text\">&lt;x&gt; &amp; &quot;y&quot;</code>")
+}
+
+test "regression: registry markdown handles large adversarial unmatched delimiters linearly" {
+    let link_spam = repeat_str("[a](", 4096u64)
+    let out_links = render_markdown(link_spam)
+    assert out_links == "<p>${link_spam}</p>\n"
+    assert out_links == bloodui.site.render_markdown(link_spam)
+
+    let br_spam = repeat_str("[", 8192u64)
+    let out_br = render_markdown(br_spam)
+    assert out_br == "<p>${br_spam}</p>\n"
+    assert out_br == bloodui.site.render_markdown(br_spam)
+
+    let mix = "${repeat_str("[[a]]", 512u64)}**unclosed `unclosed"
+    let out_mix = render_markdown(mix)
+    assert out_mix == "<p>${mix}</p>\n"
+    assert out_mix == bloodui.site.render_markdown(mix)
+}
+
+test "registry and site render_llms_txt are byte-identical across multi-section, overview, and escaped brackets" {
+    let overview = "Line 1 with C#.\r\n# Heading 1\n  ## Indented H2\r### H3\n\nParagraph 2."
+    let reg = render_llms_txt(LlmsTxtConfig {
+        project_name: "Findy",
+        tagline: "Fast product comparisons",
+        overview: overview.clone(),
+        links: [
+            LlmsDocLink { title: "Docs [v2]", url: "https://findy.dev/docs", summary: "API guide" },
+        ],
+        sections: [
+            LlmsSection {
+                name: "## Comparisons",
+                links: [
+                    LlmsDocLink { title: "A vs [B]\\](x)", url: "https://findy.dev/compare/a-b", summary: "Matrix" },
+                ],
+            },
+            LlmsSection {
+                name: "Extra 1",
+                optional: true,
+                links: [
+                    LlmsDocLink { title: "Changelog [2026]", url: "https://findy.dev/changelog" },
+                ],
+            },
+            LlmsSection {
+                name: "Alternatives",
+                links: [
+                    LlmsDocLink { title: "Top [10]\\ ", url: "https://findy.dev/alt", summary: "Curated" },
+                ],
+            },
+            LlmsSection {
+                name: "Skipped",
+                links: [
+                    LlmsDocLink { title: "Evil", url: "javascript:alert(1)" },
+                ],
+            },
+            LlmsSection {
+                name: "Extra 2",
+                optional: true,
+                links: [
+                    LlmsDocLink { title: "Press", url: "https://findy.dev/press", summary: "Kit" },
+                ],
+            },
+        ],
+    })
+    let lib = bloodui.site.render_llms_txt(bloodui.site.LlmsTxtConfig {
+        project_name: "Findy",
+        tagline: "Fast product comparisons",
+        overview: overview,
+        links: [
+            bloodui.site.LlmsDocLink { title: "Docs [v2]", url: "https://findy.dev/docs", summary: "API guide" },
+        ],
+        sections: [
+            bloodui.site.LlmsSection {
+                name: "## Comparisons",
+                links: [
+                    bloodui.site.LlmsDocLink { title: "A vs [B]\\](x)", url: "https://findy.dev/compare/a-b", summary: "Matrix" },
+                ],
+            },
+            bloodui.site.LlmsSection {
+                name: "Extra 1",
+                optional: true,
+                links: [
+                    bloodui.site.LlmsDocLink { title: "Changelog [2026]", url: "https://findy.dev/changelog" },
+                ],
+            },
+            bloodui.site.LlmsSection {
+                name: "Alternatives",
+                links: [
+                    bloodui.site.LlmsDocLink { title: "Top [10]\\ ", url: "https://findy.dev/alt", summary: "Curated" },
+                ],
+            },
+            bloodui.site.LlmsSection {
+                name: "Skipped",
+                links: [
+                    bloodui.site.LlmsDocLink { title: "Evil", url: "javascript:alert(1)" },
+                ],
+            },
+            bloodui.site.LlmsSection {
+                name: "Extra 2",
+                optional: true,
+                links: [
+                    bloodui.site.LlmsDocLink { title: "Press", url: "https://findy.dev/press", summary: "Kit" },
+                ],
+            },
+        ],
+    })
+    assert reg == lib
+    assert_llms_safe(reg, 5u64)
+    assert reg.contains("\\# Heading 1\n  \\## Indented H2\n\\### H3\n")
+    assert reg.contains("- [Docs \\[v2\\]](https://findy.dev/docs): API guide\n")
+    assert reg.contains("- [A vs \\[B\\]\\\\\\](x)](https://findy.dev/compare/a-b): Matrix\n")
+    assert reg.contains("\n## Comparisons\n\n")
+    assert reg.contains("\n## Alternatives\n\n")
+    assert !reg.contains("Skipped")
+    assert std.text.count(reg, "\n## Optional\n\n") == 1u64
+}

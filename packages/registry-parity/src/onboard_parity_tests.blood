@@ -1,0 +1,67 @@
+namespace bloodui.registry_parity
+
+// registry/components/onboard.blood vs packages/core/src/onboard.blood:
+// byte-identical HTML and XSS safety on hostile corpus inputs.
+
+test "onboard renders byte-identical HTML between registry template and bloodui.core" {
+    let reg_def = render_onboard(OnboardProps {})
+    let lib_def = bloodui.core.render_onboard(bloodui.core.OnboardProps {})
+    assert reg_def == lib_def
+    assert_html_safe(reg_def)
+
+    let texts = hostile_texts()
+    let ids = hostile_ids()
+    let urls = hostile_urls()
+    let i: u64 = 0u64
+    while i < texts.len() {
+        let s = texts[i]
+        let id = ids[i % ids.len()]
+        let u1 = urls[i % urls.len()]
+        let u2 = urls[(i + 1u64) % urls.len()]
+        let reg = render_onboard(OnboardProps {
+            id: id.clone(),
+            heading: s.clone(),
+            heading_level: if i % 2u64 == 0u64 { .H2 } else { .H3 },
+            subtitle: s.clone(),
+            demo_mode: i % 2u64 == 0u64,
+            demo_banner_label: s.clone(),
+            demo_banner_message: s.clone(),
+            reset_demo_label: s.clone(),
+            reset_demo_href: u1.clone(),
+            start_blank_label: s.clone(),
+            start_blank_href: u2.clone(),
+            dismissible: true,
+            dismissed: i % 3u64 == 0u64,
+            dismiss_label: s.clone(),
+            steps: [
+                OnboardStep { id: id.clone(), title: s.clone(), description: s.clone(), state: .Done, action_label: s.clone(), action_href: u1.clone() },
+                OnboardStep { id: "step2", title: s.clone(), description: s.clone(), state: .Current, action_label: s.clone(), action_href: u2.clone() },
+                OnboardStep { id: "step3", title: s.clone(), description: s.clone(), state: .Pending, action_label: s.clone() },
+            ],
+        })
+        let lib = bloodui.core.render_onboard(bloodui.core.OnboardProps {
+            id: id.clone(),
+            heading: s.clone(),
+            heading_level: if i % 2u64 == 0u64 { .H2 } else { .H3 },
+            subtitle: s.clone(),
+            demo_mode: i % 2u64 == 0u64,
+            demo_banner_label: s.clone(),
+            demo_banner_message: s.clone(),
+            reset_demo_label: s.clone(),
+            reset_demo_href: u1.clone(),
+            start_blank_label: s.clone(),
+            start_blank_href: u2.clone(),
+            dismissible: true,
+            dismissed: i % 3u64 == 0u64,
+            dismiss_label: s.clone(),
+            steps: [
+                bloodui.core.OnboardStep { id: id.clone(), title: s.clone(), description: s.clone(), state: .Done, action_label: s.clone(), action_href: u1.clone() },
+                bloodui.core.OnboardStep { id: "step2", title: s.clone(), description: s.clone(), state: .Current, action_label: s.clone(), action_href: u2.clone() },
+                bloodui.core.OnboardStep { id: "step3", title: s.clone(), description: s.clone(), state: .Pending, action_label: s.clone() },
+            ],
+        })
+        assert reg == lib
+        assert_html_safe(reg)
+        i = i + 1u64
+    }
+}

@@ -1,0 +1,103 @@
+namespace bloodui.registry_parity
+
+// registry/sections/video-plates.blood vs packages/site/src/video_plates.blood:
+// byte-identical plate markup for every aspect, theme and hostile prop.
+
+priv fn canvas_pair(a: u64, t: bool, k: u64) -> (PlateCanvas, bloodui.site.PlateCanvas) {
+    let (ra, la): (VideoAspect, bloodui.site.VideoAspect) = match a {
+        0u64 => (.Landscape16x9, .Landscape16x9)
+        1u64 => (.Vertical9x16, .Vertical9x16)
+        _ => (.Square1x1, .Square1x1)
+    }
+    let (rp, lp): (ThemePresetId, bloodui.themes.ThemePresetId) = match k {
+        0u64 => (.Paper, .Paper)
+        1u64 => (.Obsidian, .Obsidian)
+        _ => (.Forest, .Forest)
+    }
+    let (rm, lm): (ThemeMode, bloodui.themes.ThemeMode) = if k % 2u64 == 0u64 { (.Light, .Light) } else { (.Dark, .Dark) }
+    let rc = plate_canvas_for(ra, t)
+    let lc = bloodui.site.plate_canvas_for(la, t)
+    rc.preset = rp
+    lc.preset = lp
+    rc.mode = rm
+    lc.mode = lm
+    (rc, lc)
+}
+
+priv fn check_plates(s: str, a: u64, k: u64, frame: u64, fps: u64, pct: f64) {
+    let t = k != 1u64
+    let (rc, lc) = canvas_pair(a, t, k)
+    assert rc.width == lc.width && rc.height == lc.height && rc.safe_margin_px == lc.safe_margin_px
+    let rf = PlateFrame { frame: frame, fps: fps, progress_pct: pct }
+    let lf = bloodui.site.PlateFrame { frame: frame, fps: fps, progress_pct: pct }
+    assert plate_timecode_ms(rf) == bloodui.site.plate_timecode_ms(lf)
+    let rp = clamp_progress_pct(pct)
+    let lp = bloodui.site.clamp_progress_pct(pct)
+    assert rp == lp
+    let mv: Option<str> = if k == 2u64 { .None } else { .Some(s.clone()) }
+    let mv2: Option<str> = if k == 2u64 { .None } else { .Some(s.clone()) }
+    let reg = render_title_card_plate(rc, rf, TitleCardPlateProps {
+        eyebrow: s.clone(), title: s.clone(), subtitle: s.clone(), metric_label: s.clone(), metric_value: mv,
+    })
+    let lib = bloodui.site.render_title_card_plate(lc, lf, bloodui.site.TitleCardPlateProps {
+        eyebrow: s.clone(), title: s.clone(), subtitle: s.clone(), metric_label: s.clone(), metric_value: mv2,
+    })
+    assert_same_safe(reg, lib)
+    let reg_lt = render_lower_third_plate(rc, rf, LowerThirdPlateProps { name: s.clone(), role: s.clone(), accent_tag: s.clone() })
+    let lib_lt = bloodui.site.render_lower_third_plate(lc, lf, bloodui.site.LowerThirdPlateProps { name: s.clone(), role: s.clone(), accent_tag: s.clone() })
+    assert_same_safe(reg_lt, lib_lt)
+    let sv: Option<str> = if k == 0u64 { .None } else { .Some(s.clone()) }
+    let sv2: Option<str> = if k == 0u64 { .None } else { .Some(s.clone()) }
+    let reg_st = render_stat_callout_plate(rc, rf, StatCalloutPlateProps {
+        label: s.clone(), value: sv, delta: s.clone(), caption: s.clone(), unknown_label: s.clone(),
+    })
+    let lib_st = bloodui.site.render_stat_callout_plate(lc, lf, bloodui.site.StatCalloutPlateProps {
+        label: s.clone(), value: sv2, delta: s.clone(), caption: s.clone(), unknown_label: s.clone(),
+    })
+    assert_same_safe(reg_st, lib_st)
+    let code = "${s}\nlet x = 1\n${s}\n"
+    let reg_cc = render_code_card_plate(rc, rf, CodeCardPlateProps { title: s.clone(), lang: s.clone(), code: code.clone(), highlight_line: k })
+    let lib_cc = bloodui.site.render_code_card_plate(lc, lf, bloodui.site.CodeCardPlateProps { title: s.clone(), lang: s.clone(), code: code.clone(), highlight_line: k })
+    assert_same_safe(reg_cc, lib_cc)
+    let reg_svg = render_svg_plate_overlay(rc, rf, s, s, s)
+    let lib_svg = bloodui.site.render_svg_plate_overlay(lc, lf, s, s, s)
+    assert_same_safe(reg_svg, lib_svg)
+    let inner = "<p>trusted inner</p>"
+    assert_same_safe(render_video_plate_document(rc, inner), bloodui.site.render_video_plate_document(lc, inner))
+}
+
+test "video plates are byte-identical across aspects, themes, frames and hostile props" {
+    let texts = hostile_texts()
+    let frames: Vec<u64> = [0u64, 1u64, 29u64, 18446744073709551u64, 18446744073709552u64, 18446744073709551615u64]
+    let fpss: Vec<u64> = [30u64, 0u64, 24u64, 60u64, 1u64, 18446744073709551615u64]
+    let pcts: Vec<f64> = [100.0, -5.0, 0.0, 37.5, 250.0, std.f64.NAN, std.f64.INFINITY]
+    let i: u64 = 0u64
+    while i < texts.len() {
+        let a = i % 3u64
+        let k = (i / 3u64) % 3u64
+        check_plates(texts[i], a, k, frames[i % frames.len()], fpss[i % fpss.len()], pcts[i % pcts.len()])
+        i = i + 1u64
+    }
+    let a2: u64 = 0u64
+    while a2 < 3u64 {
+        let k2: u64 = 0u64
+        while k2 < 3u64 {
+            check_plates("Ship <b>fast</b> \"now\"", a2, k2, 45u64, 30u64, 50.0)
+            k2 = k2 + 1u64
+        }
+        a2 = a2 + 1u64
+    }
+}
+
+test "regression: registry code card drops the trailing empty line and timecode saturates" {
+    let canvas = plate_canvas_for(.Square1x1, true)
+    let pf = PlateFrame {}
+    let html = render_code_card_plate(canvas, pf, CodeCardPlateProps { code: "a\nb\n" })
+    assert html.contains("data-line=\"2\"")
+    assert !html.contains("data-line=\"3\"")
+    let empty = render_code_card_plate(canvas, pf, CodeCardPlateProps { code: "" })
+    assert !empty.contains("data-line=")
+    let huge = PlateFrame { frame: 18446744073709551615u64, fps: 1u64, progress_pct: 100.0 }
+    assert plate_timecode_ms(huge) == 18446744073709551615u64
+    assert bloodui.site.plate_timecode_ms(bloodui.site.PlateFrame { frame: 18446744073709551615u64, fps: 1u64, progress_pct: 100.0 }) == 18446744073709551615u64
+}

@@ -1,0 +1,516 @@
+namespace bloodui.themes
+
+test "package_name, version, and preset lookup" {
+    assert package_name() == "bloodui.themes"
+    assert version() == "0.1.0"
+
+    let ids = all_preset_ids()
+    assert ids.len() == 7u64
+    assert preset_by_name("paper") == .Some(.Paper)
+    assert preset_by_name("Paper") == .Some(.Paper)
+    assert preset_by_name("obsidian") == .Some(.Obsidian)
+    assert preset_by_name("FOREST") == .Some(.Forest)
+    assert preset_by_name("amber") == .Some(.Amber)
+    assert preset_by_name("TERRACOTTA") == .Some(.Terracotta)
+    assert preset_by_name("Coral") == .Some(.Coral)
+    assert preset_by_name("cobalt") == .Some(.Cobalt)
+    assert preset_by_name("unknown") == .None
+
+    let paper = preset_tokens(.Paper)
+    assert paper.default_mode == .Light
+    assert palette_for(paper, .Light) == paper.light
+    assert palette_for(paper, .Dark) == paper.dark
+
+    let obsidian = preset_tokens(.Obsidian)
+    assert obsidian.default_mode == .Dark
+    let forest = preset_tokens(.Forest)
+    assert forest.default_mode == .Light
+    assert preset_tokens(.Amber).default_mode == .Dark
+    assert preset_tokens(.Terracotta).default_mode == .Light
+    assert preset_tokens(.Coral).default_mode == .Light
+    assert preset_tokens(.Cobalt).default_mode == .Light
+}
+
+test "all 7 starter presets pass WCAG 2.2 AA and light/dark token parity" {
+    let ids = all_preset_ids()
+    for id in ids {
+        let tokens = preset_tokens(id)
+        assert verify_token_parity(tokens)
+        assert verify_theme_aa(tokens)?
+        let light_failures = audit_palette_aa(tokens.light)?
+        let dark_failures = audit_palette_aa(tokens.dark)?
+        assert light_failures.len() == 0u64
+        assert dark_failures.len() == 0u64
+    }
+}
+
+test "parse_hex_rgb supports #RRGGBB, RRGGBB, #RGB and rejects malformed strings" {
+    let a = parse_hex_rgb("#1D4ED8")?
+    assert a.r == 29u8 && a.g == 78u8 && a.b == 216u8
+
+    let b = parse_hex_rgb("0b0c10")?
+    assert b.r == 11u8 && b.g == 12u8 && b.b == 16u8
+
+    let short_hex = parse_hex_rgb("#f5a")?
+    assert short_hex.r == 255u8 && short_hex.g == 85u8 && short_hex.b == 170u8
+
+    let bad_empty = try parse_hex_rgb("")
+    assert bad_empty.is_err()
+    let bad_no_hash_short = try parse_hex_rgb("fff")
+    assert bad_no_hash_short.is_err()
+    let bad_chars = try parse_hex_rgb("#GGGGGG")
+    assert bad_chars.is_err()
+    let bad_len = try parse_hex_rgb("#12345")
+    assert bad_len.is_err()
+    let bad_eight = try parse_hex_rgb("#12345678")
+    assert bad_eight.is_err()
+}
+
+test "WCAG luminance, contrast ratio, and AA/AAA thresholds" {
+    let l_black = relative_luminance("#000000")?
+    let l_white = relative_luminance("#FFFFFF")?
+    assert l_black < 0.0001
+    assert l_white > 0.9999
+
+    let ratio = contrast_ratio("#000000", "#FFFFFF")?
+    assert ratio > 20.99 && ratio < 21.01
+    let short_ratio = contrast_ratio("#000", "#fff")?
+    assert short_ratio > 20.99 && short_ratio < 21.01
+
+    assert meets_aa_normal("#000000", "#FFFFFF")?
+    assert meets_aa_large("#000000", "#FFFFFF")?
+    assert meets_aaa_normal("#000000", "#FFFFFF")?
+
+    assert meets_aa_large("#767676", "#FFFFFF")?
+    assert meets_aa_normal("#767676", "#FFFFFF")?
+    assert !meets_aaa_normal("#767676", "#FFFFFF")?
+    assert !meets_aa_normal("#888888", "#FFFFFF")?
+    assert meets_aa_large("#888888", "#FFFFFF")?
+}
+
+test "audit_palette_aa catches low-contrast pairs with exact pair names and ratios" {
+    let base = preset_tokens(.Paper).light
+    let broken = ThemePalette {
+        bg: "#FFFFFF",
+        surface: "#FFFFFF",
+        surface_elevated: base.surface_elevated,
+        border: base.border,
+        text: "#888888",
+        text_muted: "#999999",
+        accent: "#F59E0B",
+        accent_ink: "#FFFFFF",
+        accent_text: base.accent_text,
+        accent_secondary: base.accent_secondary,
+        accent_secondary_ink: base.accent_secondary_ink,
+        success: base.success,
+        success_ink: base.success_ink,
+        warning: base.warning,
+        warning_ink: base.warning_ink,
+        danger: base.danger,
+        danger_ink: base.danger_ink,
+        focus_ring: "#CCCCCC",
+    }
+    assert !verify_palette_aa(broken)?
+    let failures = audit_palette_aa(broken)?
+    assert failures.len() >= 6u64
+
+    let saw_text_bg = false
+    let saw_accent = false
+    let saw_focus = false
+    for f in failures {
+        assert f.ratio < 4.5
+        assert f.required == 4.5
+        if f.pair == "text/bg" {
+            saw_text_bg = true
+            assert f.fg == "#888888" && f.bg == "#FFFFFF"
+            assert f.ratio > 3.5 && f.ratio < 3.6
+        }
+        if f.pair == "accent_ink/accent" {
+            saw_accent = true
+        }
+        if f.pair == "focus_ring/bg" {
+            saw_focus = true
+        }
+    }
+    assert saw_text_bg && saw_accent && saw_focus
+}
+
+test "verify_token_parity rejects swapped or invalid palettes" {
+    let paper = preset_tokens(.Paper)
+    let swapped = ThemeTokens {
+        id: paper.id,
+        display_name: paper.display_name,
+        default_mode: paper.default_mode,
+        font_display: paper.font_display,
+        font_body: paper.font_body,
+        font_mono: paper.font_mono,
+        radius_sm: paper.radius_sm,
+        radius_md: paper.radius_md,
+        radius_lg: paper.radius_lg,
+        shadow_sm: paper.shadow_sm,
+        shadow_md: paper.shadow_md,
+        light: paper.dark,
+        dark: paper.light,
+    }
+    assert !verify_token_parity(swapped)
+
+    let paper2 = preset_tokens(.Paper)
+    let empty_font = ThemeTokens {
+        id: paper2.id,
+        display_name: paper2.display_name,
+        default_mode: paper2.default_mode,
+        font_display: "",
+        font_body: paper2.font_body,
+        font_mono: paper2.font_mono,
+        radius_sm: paper2.radius_sm,
+        radius_md: paper2.radius_md,
+        radius_lg: paper2.radius_lg,
+        shadow_sm: paper2.shadow_sm,
+        shadow_md: paper2.shadow_md,
+        light: paper2.light,
+        dark: paper2.dark,
+    }
+    assert !verify_token_parity(empty_font)
+}
+
+test "emit_theme_css emits tokens, modes, 44px touch targets, bottom sheet, and reduced motion" {
+    let css = emit_theme_css(.Paper)
+    assert css.contains(":root {")
+    assert css.contains("[data-theme=\"light\"] {")
+    assert css.contains("[data-theme=\"dark\"] {")
+    assert css.contains("@media (prefers-color-scheme: dark)")
+    assert css.contains("--bui-bg: #FAF8F4;")
+    assert css.contains("--bui-bg: #0F1420;")
+    assert css.contains("--bui-focus-ring: #1E40AF;")
+    assert css.contains("min-height: 44px;")
+    assert css.contains("font-size: 16px;")
+    assert css.contains("@media (max-width: 640px)")
+    assert css.contains("align-items: flex-end;")
+    assert css.contains("@media (prefers-reduced-motion: reduce)")
+    assert css.contains(".bui-btn--primary")
+    assert css.contains(".bui-btn[aria-busy=\"true\"]")
+    assert css.contains(".bui-dialog")
+    assert css.contains(".bui-docs-shell")
+    assert css.contains(".bui-pricing-grid")
+    assert css.contains(".bui-approval")
+    assert !css.contains("transition: all")
+    assert !css.contains("backdrop-filter")
+
+    let obs_css = emit_theme_css(.Obsidian)
+    assert obs_css.contains("color-scheme: dark;")
+    assert obs_css.contains("--bui-bg: #0B0C10;")
+}
+
+test "emit_custom_theme_css strips and neutralizes CSS/HTML injection payloads" {
+    assert is_safe_hex_color("#1D4ED8")
+    assert is_safe_hex_color("#fff")
+    assert !is_safe_hex_color("#fff; } </style><script>alert(1)</script>")
+    assert !is_safe_hex_color("url(https://evil.example/x)")
+
+    assert sanitize_css_value("12px", "6px") == "12px"
+    assert sanitize_css_value("12px; } </style><script>alert(1)</script>", "6px") == "6px"
+    assert sanitize_css_value("url(javascript:alert(1))", "none") == "none"
+    assert sanitize_css_value("expression(alert(1))", "none") == "none"
+    assert sanitize_css_value("10px /* comment */", "6px") == "6px"
+
+    let base = preset_tokens(.Paper)
+    let hostile_palette = ThemePalette {
+        bg: "#fff; } </style><script>alert(1)</script>",
+        surface: base.light.surface,
+        surface_elevated: base.light.surface_elevated,
+        border: base.light.border,
+        text: "red; background: url(https://evil.test)",
+        text_muted: base.light.text_muted,
+        accent: base.light.accent,
+        accent_ink: base.light.accent_ink,
+        accent_text: base.light.accent_text,
+        accent_secondary: base.light.accent_secondary,
+        accent_secondary_ink: base.light.accent_secondary_ink,
+        success: base.light.success,
+        success_ink: base.light.success_ink,
+        warning: base.light.warning,
+        warning_ink: base.light.warning_ink,
+        danger: base.light.danger,
+        danger_ink: base.light.danger_ink,
+        focus_ring: base.light.focus_ring,
+    }
+    let hostile_theme = ThemeTokens {
+        id: "hostile",
+        display_name: "Hostile",
+        default_mode: .Light,
+        font_display: "'Bad'; } </style><script>alert(1)</script>",
+        font_body: "url(https://evil.test/font.woff2)",
+        font_mono: "expression(alert(1))",
+        radius_sm: "6px; color: red",
+        radius_md: base.radius_md,
+        radius_lg: base.radius_lg,
+        shadow_sm: "0 1px 2px rgba(0,0,0,0.1); }",
+        shadow_md: base.shadow_md,
+        light: hostile_palette,
+        dark: base.dark,
+    }
+    let css = emit_custom_theme_css(hostile_theme)
+    assert !css.contains("</style")
+    assert !css.contains("<script>")
+    assert !css.contains("alert(1)")
+    assert !css.contains("url(")
+    assert !css.contains("expression(")
+    assert css.contains("--bui-bg: #FFFFFF;")
+    assert css.contains("--bui-font-display: system-ui, sans-serif;")
+    assert css.contains("--bui-radius-sm: 6px;")
+    assert css.contains("--bui-shadow-sm: none;")
+}
+
+test "emit_palette_vars and emit_theme_vars_css have zero token drift across all presets" {
+    let ids = all_preset_ids()
+    for id in ids {
+        let t = preset_tokens(id)
+        let vars = emit_theme_vars_css(t)
+        let light_vars = emit_palette_vars(t.light)
+        let dark_vars = emit_palette_vars(t.dark)
+        assert light_vars.contains("--bui-bg: ${t.light.bg};")
+        assert light_vars.contains("--bui-accent: ${t.light.accent};")
+        assert light_vars.contains("--bui-focus-ring: ${t.light.focus_ring};")
+        assert dark_vars.contains("--bui-bg: ${t.dark.bg};")
+        assert dark_vars.contains("--bui-accent-secondary: ${t.dark.accent_secondary};")
+        assert vars.contains("--bui-font-display: ${t.font_display};")
+        assert vars.contains("--bui-radius-lg: ${t.radius_lg};")
+        assert vars.contains("--bui-shadow-md: ${t.shadow_md};")
+    }
+}
+
+test "pre-baked emit_theme_css and emit_preset_vars_css match dynamic emitters byte-for-byte for all 7 presets" {
+    let ids = all_preset_ids()
+    for id in ids {
+        assert emit_theme_css(id) == emit_custom_theme_css(preset_tokens(id))
+        assert emit_preset_vars_css(id) == emit_theme_vars_css(preset_tokens(id))
+    }
+}
+
+test "SRGB_LINEAR_LUT matches WCAG sRGB linearization formula within 1e-15 for all 256 channels" {
+    let i: u64 = 0u64
+    while i < 256u64 {
+        let c = i.to_u8()
+        let v = c.to_f64() / 255.0
+        let expected = if v <= 0.04045 {
+            v / 12.92
+        } else {
+            std.f64.pow((v + 0.055) / 1.055, 2.4)
+        }
+        let actual = srgb_channel_linear(c)
+        let diff = if actual >= expected { actual - expected } else { expected - actual }
+        assert diff < 1e-15
+        i = i + 1u64
+    }
+}
+
+test "ten-rounds hardening: sanitize_css_value blocks C0/DEL, unbalanced delims, and dangerous CSS tokens" {
+    let ff = std.bytes.Bytes.with_capacity(8u64)
+    ff.push_str("12px")
+    ff.push_byte(12u8)
+    let ff_str = try { std.bytes.Bytes.into_str(move ff)? } catch { _ => "" }
+    assert sanitize_css_value(ff_str, "6px") == "6px"
+
+    let del_b = std.bytes.Bytes.with_capacity(8u64)
+    del_b.push_str("12px")
+    del_b.push_byte(127u8)
+    let del_str = try { std.bytes.Bytes.into_str(move del_b)? } catch { _ => "" }
+    assert sanitize_css_value(del_str, "6px") == "6px"
+
+    assert sanitize_css_value("calc(1px", "6px") == "6px"
+    assert sanitize_css_value("1px)", "6px") == "6px"
+    assert sanitize_css_value("'unclosed", "sans-serif") == "sans-serif"
+    assert sanitize_css_value("\"unclosed", "sans-serif") == "sans-serif"
+    assert sanitize_css_value("image-set(a 1x)", "none") == "none"
+    assert sanitize_css_value("src('x')", "none") == "none"
+    assert sanitize_css_value("@charset 'utf-8'", "none") == "none"
+    assert sanitize_css_value("behavior:x", "none") == "none"
+    assert sanitize_css_value("-moz-binding:x", "none") == "none"
+    assert sanitize_css_value("data:text/css,a", "none") == "none"
+    assert sanitize_css_value("vbscript:msgbox(1)", "none") == "none"
+
+    assert sanitize_css_value("0 1px 2px rgba(15, 23, 42, 0.06)", "none") == "0 1px 2px rgba(15, 23, 42, 0.06)"
+    assert sanitize_css_value("'Inter', sans-serif", "sans-serif") == "'Inter', sans-serif"
+}
+
+test "choice control CSS ships in every emitter, uses only tokens, and is reduced-motion safe" {
+    let comp = emit_component_css()
+    assert comp.starts_with(COMPONENT_CSS)
+    assert comp.ends_with(CHOICES_CSS)
+    assert CHOICES_CSS.contains(".bui-checkbox-input")
+    assert CHOICES_CSS.contains(".bui-radio-input")
+    assert CHOICES_CSS.contains(".bui-switch-input")
+    assert CHOICES_CSS.contains("[data-indeterminate=\"true\"]")
+    assert CHOICES_CSS.contains("min-height: 44px;")
+    assert CHOICES_CSS.contains("@media (prefers-reduced-motion: reduce)")
+    assert CHOICES_CSS.contains("@media (forced-colors: active)")
+    assert !CHOICES_CSS.contains("#")
+    assert !CHOICES_CSS.contains("rgb(")
+    assert !CHOICES_CSS.contains("transition: all")
+    for id in all_preset_ids() {
+        assert emit_theme_css(id).ends_with(CHOICES_CSS)
+        assert emit_custom_theme_css(preset_tokens(id)).ends_with(CHOICES_CSS)
+    }
+}
+
+test "skeleton and breadcrumb CSS ships in every emitter, uses only tokens, 44px touch targets, and reduced-motion" {
+    let sb = emit_skeleton_breadcrumb_css()
+    assert sb.contains(".bui-skeleton-group")
+    assert sb.contains(".bui-skeleton--line")
+    assert sb.contains(".bui-skeleton--circle")
+    assert sb.contains(".bui-skeleton--card")
+    assert sb.contains(".bui-breadcrumb-list")
+    assert sb.contains(".bui-breadcrumb-link")
+    assert sb.contains("min-height: 44px; min-width: 44px;")
+    assert sb.contains("@media (prefers-reduced-motion: reduce)")
+    assert sb.contains(".bui-skeleton { animation: none !important;")
+    assert !sb.contains("#")
+    assert !sb.contains("rgb(")
+    assert emit_component_css().contains(sb)
+    for id in all_preset_ids() {
+        assert emit_theme_css(id).contains(sb)
+        assert emit_custom_theme_css(preset_tokens(id)).contains(sb)
+    }
+}
+
+test "sanitize_css_prefix validates ASCII [a-z][a-z0-9-]* and falls back to bui" {
+    assert sanitize_css_prefix("bui") == "bui"
+    assert sanitize_css_prefix("app") == "app"
+    assert sanitize_css_prefix("my-ui-2") == "my-ui-2"
+    assert sanitize_css_prefix("") == "bui"
+    assert sanitize_css_prefix("1abc") == "bui"
+    assert sanitize_css_prefix("-abc") == "bui"
+    assert sanitize_css_prefix("ABC") == "bui"
+    assert sanitize_css_prefix("a_b") == "bui"
+    assert sanitize_css_prefix("x;}</style><script>") == "bui"
+    assert sanitize_css_prefix("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") == "bui"
+}
+
+test "custom CSS variable prefix emitters rewrite vars cleanly and keep bui fast path" {
+    let t = preset_tokens(.Amber)
+    let pv = emit_palette_vars_with_prefix(t.light, "acme")
+    assert pv.contains("--acme-bg: #F7F7F5;")
+    assert !pv.contains("--bui-")
+
+    let tv = emit_theme_vars_css_with_prefix(t, "acme")
+    assert tv.contains("--acme-font-display:")
+    assert tv.contains("--acme-bg: #0B0C10;")
+    assert tv.contains("--acme-bg: #F7F7F5;")
+    assert !tv.contains("--bui-")
+
+    let full = emit_theme_css_with_prefix(.Cobalt, "dash")
+    assert full.contains("--dash-bg: #F8FAFC;")
+    assert full.contains("var(--dash-bg)")
+    assert full.contains("var(--dash-accent-text)")
+    assert full.contains(".bui-app-header")
+    assert full.contains(".bui-kpi")
+    assert full.contains(".bui-legal")
+    assert !full.contains("--bui-")
+
+    let custom_full = emit_custom_theme_css_with_prefix(t, "studio")
+    assert custom_full.contains("--studio-accent: #F59E0B;")
+    assert custom_full.contains("var(--studio-surface)")
+    assert !custom_full.contains("--bui-")
+
+    assert emit_theme_css_with_prefix(.Paper, "bui") == emit_theme_css(.Paper)
+    assert emit_theme_css_with_prefix(.Paper, "INVALID!") == emit_theme_css(.Paper)
+}
+
+test "app shell, KPI, sparkline, legal, consent banner, and motion CSS ship in every emitter" {
+    let app = emit_app_shell_css()
+    let legal = emit_legal_css()
+    assert app.contains(".bui-app-header")
+    assert app.contains(".bui-macos .bui-app-header")
+    assert app.contains("-webkit-app-region: drag;")
+    assert app.contains("-webkit-app-region: no-drag;")
+    assert app.contains(".bui-app-main")
+    assert app.contains(".bui-kpi")
+    assert app.contains(".bui-sparkline")
+    assert app.contains(".bui-mo-fade")
+    assert app.contains(".bui-mo-stagger")
+    assert app.contains(".bui-mo-press")
+    assert app.contains("@media (prefers-reduced-motion: reduce)")
+    assert !app.contains("#")
+    assert !app.contains("rgb(")
+
+    assert legal.contains(".bui-legal")
+    assert legal.contains(".bui-consent-banner")
+    assert legal.contains(".bui-consent-actions")
+    assert !legal.contains("#")
+    assert !legal.contains("rgb(")
+
+    let comp = emit_component_css()
+    assert comp.contains(app)
+    assert comp.contains(legal)
+    for id in all_preset_ids() {
+        let css = emit_theme_css(id)
+        assert css.contains(app)
+        assert css.contains(legal)
+    }
+}
+
+test "pub const static CSS bundles match emit_theme_css and emit_component_css byte-for-byte" {
+    assert COMPONENT_CSS_BUNDLE == emit_component_css()
+    assert PAPER_CSS_BUNDLE == emit_theme_css(.Paper)
+    assert OBSIDIAN_CSS_BUNDLE == emit_theme_css(.Obsidian)
+    assert FOREST_CSS_BUNDLE == emit_theme_css(.Forest)
+    assert AMBER_CSS_BUNDLE == emit_theme_css(.Amber)
+    assert TERRACOTTA_CSS_BUNDLE == emit_theme_css(.Terracotta)
+    assert CORAL_CSS_BUNDLE == emit_theme_css(.Coral)
+    assert COBALT_CSS_BUNDLE == emit_theme_css(.Cobalt)
+}
+
+test "is_valid_css_prefix validates strict ASCII [a-z][a-z0-9-]* bounds" {
+    assert is_valid_css_prefix("bui")
+    assert is_valid_css_prefix("bu")
+    assert is_valid_css_prefix("gz")
+    assert is_valid_css_prefix("a")
+    assert is_valid_css_prefix("my-ui-2")
+    assert is_valid_css_prefix("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+    assert !is_valid_css_prefix("")
+    assert !is_valid_css_prefix("1abc")
+    assert !is_valid_css_prefix("-abc")
+    assert !is_valid_css_prefix("BUI")
+    assert !is_valid_css_prefix("a_b")
+    assert !is_valid_css_prefix("x;}")
+    assert !is_valid_css_prefix("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+}
+
+test "emit_static_css_bundle supports default bui, custom bu/gz prefixes, and vars_only across all 7 presets" {
+    for id in all_preset_ids() {
+        let tokens = preset_tokens(id)
+        // Default fast path ("" and "bui")
+        assert emit_static_css_bundle(id, "", false) == emit_theme_css(id)
+        assert emit_static_css_bundle(id, "bui", false) == emit_theme_css(id)
+        assert emit_static_css_bundle(id, "", true) == emit_preset_vars_css(id)
+        assert emit_static_css_bundle(id, "bui", true) == emit_preset_vars_css(id)
+
+        // Custom prefixes ("bu" and "gz")
+        let bu_full = emit_static_css_bundle(id, "bu", false)
+        assert bu_full == emit_theme_css_with_prefix(id, "bu")
+        assert bu_full.contains("--bu-bg:")
+        assert bu_full.contains("var(--bu-bg)")
+        assert bu_full.contains(".bui-btn")
+        assert !bu_full.contains("--bui-")
+
+        let bu_vars = emit_static_css_bundle(id, "bu", true)
+        assert bu_vars == emit_theme_vars_css_with_prefix(tokens, "bu")
+        assert bu_vars.contains("--bu-bg:")
+        assert !bu_vars.contains(".bui-btn")
+        assert !bu_vars.contains("--bui-")
+
+        let gz_full = emit_static_css_bundle(id, "gz", false)
+        assert gz_full == emit_theme_css_with_prefix(id, "gz")
+        assert gz_full.contains("--gz-focus-ring:")
+        assert !gz_full.contains("--bui-")
+
+        let gz_vars = emit_static_css_bundle(id, "gz", true)
+        assert gz_vars == emit_theme_vars_css_with_prefix(tokens, "gz")
+        assert gz_vars.contains("--gz-focus-ring:")
+        assert !gz_vars.contains("--bui-")
+
+        // Unsafe prefix falls back cleanly to "bui"
+        assert emit_static_css_bundle(id, "BAD!", false) == emit_theme_css(id)
+        assert emit_static_css_bundle(id, "BAD!", true) == emit_preset_vars_css(id)
+    }
+}

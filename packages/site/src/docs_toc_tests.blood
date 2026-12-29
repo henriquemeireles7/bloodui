@@ -1,0 +1,203 @@
+namespace bloodui.site
+
+priv fn toc_test_count(haystack: str, needle: str) -> u64 {
+    std.text.split(haystack, needle).len() - 1u64
+}
+
+priv fn toc_test_doc() -> str {
+    "# Title\n\nIntro.\n\n## Install\n\nText.\n\n### From Git\n\n### From `bloodui add`\n\n## Usage\n\n#### Deep detail\n\n## Usage\n\n```md\n## Not a heading\n### Also not\n```\n\n## API & **Props**\n\n### [Links](https://example.com) work\n"
+}
+
+test "extract_toc ids match every heading id render_markdown emits" {
+    let md = toc_test_doc()
+    let html = render_markdown(md)
+    let toc = extract_toc(md)
+    assert toc.len() == 7u64
+    for e in toc {
+        assert html.contains("<h${e.level} id=\"${e.id}\">")
+    }
+    assert toc_test_count(html, "<h2 id=") + toc_test_count(html, "<h3 id=") == toc.len()
+    assert toc[0u64] == TocEntry { level: 2u64, text: "Install", id: "install" }
+    assert toc[1u64] == TocEntry { level: 3u64, text: "From Git", id: "from-git" }
+    assert toc[2u64] == TocEntry { level: 3u64, text: "From bloodui add", id: "from-bloodui-add" }
+    assert toc[5u64] == TocEntry { level: 2u64, text: "API & Props", id: "api-props" }
+    assert toc[6u64] == TocEntry { level: 3u64, text: "Links work", id: "links-work" }
+}
+
+test "extract_toc keeps only h2/h3 and ignores headings inside fenced code" {
+    let toc = extract_toc(toc_test_doc())
+    for e in toc {
+        assert e.level == 2u64 || e.level == 3u64
+        assert e.text != "Title"
+        assert e.text != "Deep detail"
+        assert e.text != "Not a heading"
+        assert e.text != "Also not"
+    }
+    assert extract_toc("# Only h1\n\n#### Only h4\n\n##### five hashes is a paragraph").len() == 0u64
+    assert extract_toc("```\n## inside\n```\n## outside").len() == 1u64
+    assert extract_toc("```\n## unclosed fence swallows the rest").len() == 0u64
+}
+
+test "duplicate headings get the same unique -N suffixes in render_markdown and extract_toc" {
+    let md = "## Usage\n\n## Usage\n\n## Usage 1\n\n## Usage\n\n# Usage"
+    let html = render_markdown(md)
+    assert html.contains("<h2 id=\"usage\">")
+    assert html.contains("<h2 id=\"usage-1\">")
+    assert html.contains("<h2 id=\"usage-1-1\">")
+    assert html.contains("<h2 id=\"usage-2\">")
+    assert html.contains("<h1 id=\"usage-3\">")
+    let toc = extract_toc(md)
+    assert toc.len() == 4u64
+    assert toc[0u64].id == "usage"
+    assert toc[1u64].id == "usage-1"
+    assert toc[2u64].id == "usage-1-1"
+    assert toc[3u64].id == "usage-2"
+    let h1_first = extract_toc("# Setup\n\n## Setup")
+    assert h1_first[0u64].id == "setup-1"
+    assert render_markdown("# Setup\n\n## Setup").contains("<h2 id=\"setup-1\">")
+}
+
+test "render_docs_toc nests h3 under h2 and links each entry by id" {
+    let html = render_docs_toc(extract_toc(toc_test_doc()).view_of(), "On this page")
+    assert html.starts_with("<nav aria-label=\"On this page\" class=\"bui-docs-toc\"><p class=\"bui-docs-toc-title\">On this page</p><ul class=\"bui-docs-toc-list\">")
+    assert html.contains("<li><a class=\"bui-docs-toc-link\" href=\"#install\">Install</a><ul class=\"bui-docs-toc-sublist\"><li><a class=\"bui-docs-toc-link\" href=\"#from-git\">From Git</a></li><li><a class=\"bui-docs-toc-link\" href=\"#from-bloodui-add\">From bloodui add</a></li></ul></li>")
+    assert html.contains("<li><a class=\"bui-docs-toc-link\" href=\"#usage\">Usage</a></li><li><a class=\"bui-docs-toc-link\" href=\"#usage-1\">Usage</a></li>")
+    assert html.ends_with("</ul></li></ul></nav>")
+    assert toc_test_count(html, "<li>") == toc_test_count(html, "</li>")
+    assert toc_test_count(html, "<ul") == toc_test_count(html, "</ul>")
+}
+
+test "render_docs_toc handles orphan h3, h2-h3-h2 nesting, and empty input" {
+    let orphan: Vec<TocEntry> = [
+        TocEntry { level: 3u64, text: "Lead", id: "lead" },
+        TocEntry { level: 2u64, text: "A", id: "a" },
+        TocEntry { level: 3u64, text: "A1", id: "a1" },
+        TocEntry { level: 2u64, text: "B", id: "b" },
+    ]
+    let html = render_docs_toc(orphan.view_of(), "")
+    assert html.contains("aria-label=\"On this page\"")
+    assert html.contains("<ul class=\"bui-docs-toc-list\"><li><a class=\"bui-docs-toc-link\" href=\"#lead\">Lead</a></li><li><a class=\"bui-docs-toc-link\" href=\"#a\">A</a><ul class=\"bui-docs-toc-sublist\"><li><a class=\"bui-docs-toc-link\" href=\"#a1\">A1</a></li></ul></li><li><a class=\"bui-docs-toc-link\" href=\"#b\">B</a></li></ul>")
+    let empty: Vec<TocEntry> = []
+    assert render_docs_toc(empty.view_of(), "On this page") == ""
+    assert extract_toc("").len() == 0u64
+    assert render_docs_toc(extract_toc("").view_of(), "On this page") == ""
+    assert render_docs_toc(extract_toc("just a paragraph\n\n- list").view_of(), "x") == ""
+}
+
+test "TOC escapes hostile heading text, labels, and ids" {
+    let md = "## <script>alert(1)</script> & \"quotes\" 'single'\n\n## <img src=x onerror=alert(1)>"
+    let toc = extract_toc(md)
+    let html = render_docs_toc(toc.view_of(), "<b>\"Label\"</b>")
+    assert !html.contains("<script>")
+    assert !html.contains("<img")
+    assert !html.contains("<b>")
+    assert html.contains("&lt;script&gt;alert(1)&lt;/script&gt; &amp; &quot;quotes&quot; &#39;single&#39;")
+    assert html.contains("aria-label=\"&lt;b&gt;&quot;Label&quot;&lt;/b&gt;\"")
+    let rendered = render_markdown(md)
+    for e in toc {
+        assert rendered.contains("id=\"${e.id}\"")
+    }
+    let hostile: Vec<TocEntry> = [
+        TocEntry { level: 2u64, text: "x", id: "\" onmouseover=\"alert(1)" },
+        TocEntry { level: 2u64, text: "y", id: "javascript:alert(1)" },
+    ]
+    let links = render_docs_toc(hostile.view_of(), "On this page")
+    assert !links.contains("onmouseover=")
+    assert links.contains("href=\"#onmouseoveralert1\"")
+    assert links.contains("href=\"#javascriptalert1\"")
+}
+
+test "unicode and symbol-only headings get stable unique ids in both renderers" {
+    let md = "## Über uns\n\n## 日本語\n\n## 中文\n\n## !!!"
+    let toc = extract_toc(md)
+    let html = render_markdown(md)
+    assert toc.len() == 4u64
+    assert toc[0u64].text == "Über uns"
+    assert toc[1u64].text == "日本語"
+    assert toc[0u64].id == "ber-uns"
+    assert toc[1u64].id == "bui-id"
+    assert toc[2u64].id == "bui-id-1"
+    assert toc[3u64].id == "bui-id-2"
+    for e in toc {
+        assert html.contains("<h2 id=\"${e.id}\">")
+    }
+    assert render_docs_toc(toc.view_of(), "Auf dieser Seite").contains(">日本語</a>")
+}
+
+test "DocsShellProps without a TOC renders byte-identical markup to the pre-TOC shell" {
+    let html = render_docs_shell(DocsShellProps {
+        title: "Intro",
+        subtitle: "Sub",
+        groups: [
+            DocsNavGroup {
+                title: "Guide",
+                links: [DocsNavLink { label: "Start", href: "/docs", active: true }],
+            },
+        ],
+        content_html: "<p>Body</p>",
+        prev: .Some(DocsNavLink { label: "Home", href: "/" }),
+    })
+    let expected = "<div class=\"bui-docs-shell\"><aside class=\"bui-docs-sidebar\" aria-label=\"Documentation\"><div class=\"bui-docs-group\"><div class=\"bui-label\">Guide</div><a class=\"bui-docs-nav-link\" href=\"/docs\" aria-current=\"page\">Start</a></div></aside><article class=\"bui-docs-content bui-prose\"><header><h1>Intro</h1><p class=\"bui-muted\">Sub</p></header><p>Body</p><nav class=\"bui-docs-pagination\" aria-label=\"Pagination\"><a class=\"bui-btn bui-btn--ghost\" rel=\"prev\" href=\"/\">Previous: Home</a></nav></article></div>"
+    assert html == expected
+    assert render_docs_shell(DocsShellProps {}) == "<div class=\"bui-docs-shell\"><aside class=\"bui-docs-sidebar\" aria-label=\"Documentation\"></aside><article class=\"bui-docs-content bui-prose\"></article></div>"
+}
+
+test "DocsShellProps with a TOC adds a right rail and a details disclosure above content" {
+    let md = "## Install\n\n### Git\n\n## Usage"
+    let html = render_docs_shell(DocsShellProps {
+        title: "Intro",
+        content_html: render_markdown(md),
+        toc: extract_toc(md),
+    })
+    assert html.starts_with("<div class=\"bui-docs-shell bui-docs-shell--toc\">")
+    assert html.contains("</header><details class=\"bui-docs-toc-disclosure\"><summary>On this page</summary><nav aria-label=\"On this page\" class=\"bui-docs-toc\"><ul class=\"bui-docs-toc-list\">")
+    assert html.contains("</details><h2 id=\"install\">")
+    assert html.ends_with("</article><div class=\"bui-docs-toc-rail\"><nav aria-label=\"On this page\" class=\"bui-docs-toc\"><p class=\"bui-docs-toc-title\">On this page</p><ul class=\"bui-docs-toc-list\"><li><a class=\"bui-docs-toc-link\" href=\"#install\">Install</a><ul class=\"bui-docs-toc-sublist\"><li><a class=\"bui-docs-toc-link\" href=\"#git\">Git</a></li></ul></li><li><a class=\"bui-docs-toc-link\" href=\"#usage\">Usage</a></li></ul></nav></div></div>")
+    let labeled = render_docs_shell(DocsShellProps { toc: extract_toc(md), toc_label: "<Contents>" })
+    assert labeled.contains("<summary>&lt;Contents&gt;</summary>")
+}
+
+test "theme CSS ships the docs TOC rail and the 1024px details breakpoint for every preset" {
+    let css = bloodui.themes.emit_theme_css(.Paper)
+    assert css.contains(".bui-docs-shell--toc { grid-template-columns: 260px minmax(0, 1fr) 220px;")
+    assert css.contains("@media (max-width: 1023.98px) {\n  .bui-docs-shell--toc")
+    assert css.contains(".bui-docs-toc-disclosure { display: block; }")
+    assert css.contains(".bui-docs-shell--toc :is(h2,h3)[id] { scroll-margin-top: 76px;")
+    assert css.contains("scroll-margin-top: 16px;")
+    assert bloodui.themes.emit_component_css().contains(".bui-docs-toc-link")
+    assert bloodui.themes.emit_theme_css(.Obsidian).contains(".bui-docs-toc-rail")
+    assert bloodui.themes.emit_theme_css(.Forest).contains(".bui-docs-toc-rail")
+}
+
+test "CRLF docs, empty headings, and indented fences stay in sync with render_markdown" {
+    let md = "## Alpha\r\n\r\n## \r\n\r\n##    \r\n\r\n  ```\r\n## Hidden\r\n  ```\r\n## Alpha\r\n"
+    let toc = extract_toc(md)
+    let html = render_markdown(md)
+    assert toc.len() == 2u64
+    assert toc[0u64] == TocEntry { level: 2u64, text: "Alpha", id: "alpha" }
+    assert toc[1u64] == TocEntry { level: 2u64, text: "Alpha", id: "alpha-1" }
+    assert html.contains("<h2 id=\"bui-id\"></h2>")
+    assert html.contains("<h2 id=\"bui-id-1\"></h2>")
+    assert html.contains("<h2 id=\"alpha-1\">Alpha</h2>")
+    assert !html.contains("Hidden</h2>")
+}
+
+test "pathological inline markers in headings stay linear and produce plain text" {
+    let buf = std.bytes.Bytes.with_capacity(40_016u64)
+    buf.push_str("## ")
+    let i: u64 = 0u64
+    while i < 40_000u64 {
+        buf.push_str("[")
+        i = i + 1u64
+    }
+    buf.push_str("]x")
+    let md = bytes_to_str(move buf)
+    let toc = extract_toc(md)
+    assert toc.len() == 1u64
+    assert toc[0u64].text.len() == 40_002u64
+    assert toc[0u64].id == "x"
+    assert render_markdown(md).contains("<h2 id=\"x\">")
+    let markers = "## a **b** `c` [d](e) *f* ** * ``"
+    assert render_markdown(markers).contains("<em>f</em> *<em> </em> <code></code>")
+    assert extract_toc(markers)[0u64].text == "a b c d f *  "
+}

@@ -1,0 +1,149 @@
+namespace {{NAMESPACE}}
+
+/// Single choice inside `RadioGroupProps`.
+@derive(Eq, Show)
+pub struct RadioOption {
+    pub value: str
+    pub label: str
+    pub hint: str = ""
+    pub disabled: bool = false
+}
+
+/// Configuration properties for `render_radio_group`.
+/// An empty `selected` means no option starts checked; with duplicate values only the first match is checked.
+@derive(Eq, Show)
+pub struct RadioGroupProps {
+    pub id: str = ""
+    pub name: str = ""
+    pub label: str = ""
+    pub selected: str = ""
+    pub options: Vec<RadioOption> = []
+    pub hint: str = ""
+    pub error: str = ""
+    pub required: bool = false
+    pub disabled: bool = false
+}
+
+priv fn rg_push_option_id(mut out: std.bytes.Bytes, prefix: str, idx: u64) {
+    out.push_str(prefix)
+    out.push_u64(idx)
+}
+
+/// Per-group strings computed once and shared by every option: `{sid}-opt-` and the escaped `name` attr run.
+priv struct RgParts {
+    prefix: str
+    mid: str
+}
+
+priv fn rg_parts(sid: str, name: str) -> RgParts {
+    let prefix = std.bytes.Bytes.with_capacity(sid.len() + 8u64)
+    prefix.push_str(sid)
+    prefix.push_str("-opt-")
+    let mid = std.bytes.Bytes.with_capacity(name.len() + sid.len() + 64u64)
+    mid.push_str("\" name=\"")
+    mid.push_str(bui_field_name_attr(name, sid))
+    mid.push_str("\" type=\"radio\" class=\"bui-radio-input\" value=\"")
+    RgParts { prefix: bui_bytes_to_str(move prefix), mid: bui_bytes_to_str(move mid) }
+}
+
+priv fn rg_push_input(mut out: std.bytes.Bytes, parts: RgParts, idx: u64, opt: RadioOption, required: bool) {
+    out.push_str("<div class=\"bui-radio\"><input id=\"")
+    rg_push_option_id(mut out, parts.prefix, idx)
+    out.push_str(parts.mid)
+    push_escaped_attr(mut out, opt.value)
+    out.push_str("\"")
+    if opt.disabled {
+        out.push_str(" disabled")
+    }
+    if required {
+        out.push_str(" required")
+    }
+    if !opt.hint.is_empty() {
+        out.push_str(" aria-describedby=\"")
+        rg_push_option_id(mut out, parts.prefix, idx)
+        out.push_str("-hint\"")
+    }
+}
+
+priv fn rg_push_option(mut out: std.bytes.Bytes, parts: RgParts, idx: u64, opt: RadioOption, is_sel: bool, required: bool) {
+    rg_push_input(mut out, parts, idx, opt, required)
+    if is_sel {
+        out.push_str(" checked")
+    }
+    out.push_str("/><label class=\"bui-choice-label\" for=\"")
+    rg_push_option_id(mut out, parts.prefix, idx)
+    out.push_str("\">")
+    push_escaped_html(mut out, opt.label)
+    out.push_str("</label>")
+    if !opt.hint.is_empty() {
+        out.push_str("<span id=\"")
+        rg_push_option_id(mut out, parts.prefix, idx)
+        out.push_str("-hint\" class=\"bui-hint bui-choice-hint\">")
+        push_escaped_html(mut out, opt.hint)
+        out.push_str("</span>")
+    }
+    out.push_str("</div>")
+}
+
+priv fn rg_push_open(mut out: std.bytes.Bytes, sid: str, props: RadioGroupProps) {
+    out.push_str("<fieldset id=\"")
+    out.push_str(sid)
+    out.push_str("\" class=\"bui-field bui-radio-group\" role=\"radiogroup\"")
+    if props.required {
+        out.push_str(" aria-required=\"true\"")
+    }
+    if props.disabled {
+        out.push_str(" disabled")
+    }
+    bui_push_validation_attrs(mut out, sid, props.hint, props.error, false)
+    out.push_str("><legend class=\"bui-label\">")
+    push_escaped_html(mut out, props.label)
+    out.push_str("</legend><div class=\"bui-radio-options\">")
+}
+
+priv fn rg_push_messages(mut out: std.bytes.Bytes, sid: str, hint: str, error: str) {
+    if !hint.is_empty() {
+        out.push_str("<p id=\"")
+        out.push_str(sid)
+        out.push_str("-hint\" class=\"bui-hint\">")
+        push_escaped_html(mut out, hint)
+        out.push_str("</p>")
+    }
+    if !error.is_empty() {
+        out.push_str("<p id=\"")
+        out.push_str(sid)
+        out.push_str("-error\" class=\"bui-error\" role=\"alert\">")
+        push_escaped_html(mut out, error)
+        out.push_str("</p>")
+    }
+}
+
+/// Up-front buffer estimate (fixed markup per option plus shared id/name runs); long labels may still regrow once.
+priv fn rg_capacity(parts: RgParts, props: RadioGroupProps) -> u64 {
+    let per_option = 224u64 + parts.prefix.len() * 3u64 + parts.mid.len()
+    320u64 + props.label.len() + props.hint.len() + props.error.len() + props.options.len() * per_option
+}
+
+/// Renders a `<fieldset role="radiogroup">` with a `<legend>`, one native radio + `<label for>` per option,
+/// index-based option ids (unique even for duplicate values), and group-level hint/error wiring.
+pub fn render_radio_group(props: RadioGroupProps) -> str {
+    let sid = sanitize_id(props.id)
+    let parts = rg_parts(sid, props.name)
+    let out = std.bytes.Bytes.with_capacity(rg_capacity(parts, props))
+    rg_push_open(mut out, sid, props)
+    let has_sel = !props.selected.is_empty()
+    let i: u64 = 0u64
+    while i < props.options.len() {
+        let opt = props.options[i]
+        let is_sel = has_sel && opt.value == props.selected
+        if is_sel {
+            has_sel = false
+        }
+        rg_push_option(mut out, parts, i, opt, is_sel, props.required)
+        i = i + 1u64
+    }
+    out.push_str("</div>")
+    rg_push_messages(mut out, sid, props.hint, props.error)
+    out.push_str("</fieldset>")
+    bui_bytes_to_str(move out)
+}

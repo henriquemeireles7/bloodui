@@ -1,0 +1,13 @@
+Package {
+    name: "bloodui.wasm"
+    version: "0.1.0"
+    caps: []
+    test_caps: []
+    ffi: Ffi {
+        symbols: ["bui_*"]
+    }
+    deps: [
+        Dep { name: "bloodui.core", source: .Workspace, caps: [] }
+        Dep { name: "bloodui.themes", source: .Workspace, caps: [] }
+    ]
+}

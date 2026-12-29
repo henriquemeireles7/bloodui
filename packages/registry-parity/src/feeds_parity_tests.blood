@@ -1,0 +1,146 @@
+namespace bloodui.registry_parity
+
+// registry/sections/{seo,feeds}.blood vs packages/site/src/{seo,feeds}.blood:
+// byte-identical XML escaping, RFC 822 date conversion, RSS 2.0, and Atom 1.0 feeds.
+
+priv fn assert_xml_feed_safe(xml: str) {
+    let lo = ascii_lower_str(xml)
+    assert !lo.contains("<script")
+    assert !lo.contains("<img")
+    assert !lo.contains("<svg")
+    assert !xml.contains("]]>")
+    assert !lo.contains("<link>javascript:")
+    assert !lo.contains("<link>data:")
+    assert !lo.contains("<link>vbscript:")
+    assert !lo.contains("<link>file:")
+    assert !lo.contains("<link>mailto:")
+    assert !lo.contains("<link>#</link>")
+    assert !lo.contains("<link></link>")
+    assert !lo.contains("ispermalink=\"true\">javascript:")
+    assert !lo.contains("ispermalink=\"true\">data:")
+    assert !lo.contains("ispermalink=\"true\">vbscript:")
+    assert !lo.contains("ispermalink=\"true\">file:")
+    assert !lo.contains("href=\"javascript:")
+    assert !lo.contains("href=\"data:")
+    assert !lo.contains("href=\"vbscript:")
+    assert !lo.contains("href=\"file:")
+    assert !lo.contains("href=\"mailto:")
+    assert !lo.contains("href=\"#\"")
+    assert !xml.contains("<link>https://example.com/a b</link>")
+    assert !xml.contains("href=\"https://example.com/a b\"")
+    let raw: [u8] = xml
+    for b in raw {
+        assert b >= 32u8 || b == 9u8 || b == 10u8 || b == 13u8
+        assert b != 127u8
+    }
+}
+
+test "escape_xml is byte-identical between registry and bloodui.site on hostile input" {
+    let all = hostile_texts()
+    for u in hostile_urls() {
+        all.push(u.clone())
+    }
+    for s in all {
+        let reg = escape_xml(s)
+        let lib = bloodui.site.escape_xml(s)
+        assert reg == lib
+        assert !reg.contains("<") && !reg.contains(">") && !reg.contains("\"") && !reg.contains("'")
+        let raw: [u8] = reg
+        for b in raw {
+            assert b >= 32u8 || b == 9u8 || b == 10u8 || b == 13u8
+            assert b != 127u8
+        }
+    }
+}
+
+test "iso_date_to_rfc822 is byte-identical between registry and bloodui.site" {
+    let samples: Vec<str> = [
+        "2026-12-28",
+        "2024-02-29",
+        "2025-02-29",
+        "2000-02-29",
+        "1900-02-29",
+        "1970-01-01",
+        "2026-12-28T15:30:00Z",
+        "2026-12-28t00:05:59z",
+        "",
+        "0000-01-01",
+        "2026-13-01",
+        "2026-04-31",
+        "2026-12-28T24:00:00Z",
+        "not-a-date",
+    ]
+    for s in samples {
+        assert iso_date_to_rfc822(s) == bloodui.site.iso_date_to_rfc822(s)
+    }
+}
+
+priv fn rss_channel_pair(s: str, u: str, d: str) -> (RssChannel, bloodui.site.RssChannel) {
+    let reg = RssChannel { title: s.clone(), link: u.clone(), description: s.clone() }
+    let lib = bloodui.site.RssChannel { title: s.clone(), link: u.clone(), description: s.clone() }
+    reg.language = s.clone()
+    lib.language = s.clone()
+    reg.last_build_date_iso = d.clone()
+    lib.last_build_date_iso = d.clone()
+    reg.self_url = u.clone()
+    lib.self_url = u.clone()
+    reg.max_items = 5u64
+    lib.max_items = 5u64
+    (reg, lib)
+}
+
+priv fn push_rss_item_pair(
+    mut reg_items: Vec<RssItem>,
+    mut lib_items: Vec<bloodui.site.RssItem>,
+    title: str,
+    link: str,
+    guid: str,
+    pub_date_iso: str,
+    description: str,
+    categories: Vec<str>,
+) {
+    let r = RssItem { title: title.clone(), link: link.clone() }
+    let l = bloodui.site.RssItem { title: title.clone(), link: link.clone() }
+    r.guid = guid.clone()
+    l.guid = guid.clone()
+    r.pub_date_iso = pub_date_iso.clone()
+    l.pub_date_iso = pub_date_iso.clone()
+    r.description = description.clone()
+    l.description = description.clone()
+    r.categories = categories.clone()
+    l.categories = categories.clone()
+    reg_items.push(r)
+    lib_items.push(l)
+}
+
+test "render_rss_xml, render_rss_feed, and render_atom_feed are byte-identical on hostile inputs" {
+    let texts = hostile_texts()
+    let urls = hostile_urls()
+    let dates: Vec<str> = ["2026-12-28", "2026-12-28T15:30:00Z", "2025-02-29", "bad-date", ""]
+    let i: u64 = 0u64
+    while i < urls.len() {
+        let s = texts[i % texts.len()]
+        let u = urls[i]
+        let d = dates[i % dates.len()]
+        let (reg_ch, lib_ch) = rss_channel_pair(s, u, d)
+        let reg_items: Vec<RssItem> = []
+        let lib_items: Vec<bloodui.site.RssItem> = []
+        push_rss_item_pair(mut reg_items, mut lib_items, s.clone(), u.clone(), u.clone(), d.clone(), s.clone(), [s.clone(), "", "release"])
+        push_rss_item_pair(mut reg_items, mut lib_items, "Safe Entry", "https://bloodui.dev/posts/${i}", "urn:entry:${i}", "2026-12-28", "Clean summary", ["bloodui"])
+        let reg_rss = render_rss_xml(reg_ch, reg_items.view_of())
+        let lib_rss = bloodui.site.render_rss_xml(lib_ch, lib_items.view_of())
+        assert reg_rss == lib_rss
+        assert_xml_feed_safe(reg_rss)
+
+        let reg_simple = render_rss_feed(s, u, s, reg_items.view_of())
+        let lib_simple = bloodui.site.render_rss_feed(s, u, s, lib_items.view_of())
+        assert reg_simple == lib_simple
+        assert_xml_feed_safe(reg_simple)
+
+        let reg_atom = render_atom_feed(reg_ch, reg_items.view_of())
+        let lib_atom = bloodui.site.render_atom_feed(lib_ch, lib_items.view_of())
+        assert reg_atom == lib_atom
+        assert_xml_feed_safe(reg_atom)
+        i = i + 1u64
+    }
+}

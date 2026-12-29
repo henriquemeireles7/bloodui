@@ -1,0 +1,233 @@
+namespace bloodui.site
+
+/// Configuration for rendering the single-file offline HTML WCAG contrast and component playground.
+@derive(Eq, Show)
+pub struct PlaygroundConfig {
+    pub title: str = "bloodui Offline WCAG & Component Playground"
+    pub preset: bloodui.themes.ThemePresetId = .Paper
+    pub default_mode: bloodui.themes.ThemeMode = .Light
+    pub wasm_base64: str = ""
+    pub wasm_raw_bytes: u64 = 0u64
+    pub wasm_gzip_bytes: u64 = 0u64
+}
+
+@inline(always)
+priv fn is_base64_byte(b: u8) -> bool {
+    let is_up = b >= 65u8 && b <= 90u8
+    let is_lo = b >= 97u8 && b <= 122u8
+    let is_num = b >= 48u8 && b <= 57u8
+    is_up || is_lo || is_num || b == 43u8 || b == 47u8 || b == 61u8
+}
+
+priv fn all_base64_bytes(raw: [u8]) -> bool {
+    let i: u64 = 0u64
+    while i < raw.len() {
+        if !is_base64_byte(raw[i]) {
+            return false
+        }
+        i = i + 1u64
+    }
+    true
+}
+
+priv fn push_sanitized_base64(mut out: std.bytes.Bytes, raw: str) {
+    let bs: [u8] = raw
+    let n = bs.len()
+    let seg_start: u64 = 0u64
+    let i: u64 = 0u64
+    while i < n {
+        if !is_base64_byte(bs[i]) {
+            if i > seg_start {
+                out.push_bytes(bs[seg_start..i])
+            }
+            seg_start = i + 1u64
+        }
+        i = i + 1u64
+    }
+    if seg_start < n {
+        out.push_bytes(bs[seg_start..n])
+    }
+}
+
+priv fn has_any_base64_byte(raw: str) -> bool {
+    let bs: [u8] = raw
+    let i: u64 = 0u64
+    while i < bs.len() {
+        if is_base64_byte(bs[i]) {
+            return true
+        }
+        i = i + 1u64
+    }
+    false
+}
+
+/// Strictly filters `raw` to ASCII Base64 bytes (`[A-Za-z0-9+/=]`), stripping whitespace and blocking script/HTML injection.
+pub fn sanitize_base64(raw: str) -> str {
+    let bs: [u8] = raw
+    let n = bs.len()
+    if n == 0u64 {
+        return ""
+    }
+    if all_base64_bytes(bs) {
+        return raw.clone()
+    }
+    let out = std.bytes.Bytes.with_capacity(n)
+    push_sanitized_base64(mut out, raw)
+    bytes_to_str(move out)
+}
+
+priv fn pg_preset_index(preset: bloodui.themes.ThemePresetId) -> u64 {
+    match preset {
+        .Paper => 0u64
+        .Obsidian => 1u64
+        .Forest => 2u64
+        .Amber => 3u64
+        .Terracotta => 4u64
+        .Coral => 5u64
+        .Cobalt => 6u64
+    }
+}
+
+priv fn pg_mode_is_dark(mode: bloodui.themes.ThemeMode) -> bool {
+    match mode {
+        .Dark => true
+        .Light => false
+    }
+}
+
+priv fn pg_push_kb_tenths(mut out: std.bytes.Bytes, bytes: u64) {
+    let tenths = (bytes * 10u64 + 512u64) / 1024u64
+    out.push_u64(tenths / 10u64)
+    out.push_byte(46u8)
+    out.push_u64(tenths % 10u64)
+    out.push_str(" KB")
+}
+
+priv fn pg_push_initial_status(mut out: std.bytes.Bytes, has_wasm: bool, raw_bytes: u64, gzip_bytes: u64) {
+    if !has_wasm {
+        out.push_str("Wasm bundle not embedded")
+        return
+    }
+    if raw_bytes > 0u64 {
+        pg_push_kb_tenths(mut out, raw_bytes)
+        out.push_str(" raw")
+        if gzip_bytes > 0u64 {
+            out.push_str(" · ")
+            pg_push_kb_tenths(mut out, gzip_bytes)
+            out.push_str(" gz")
+        }
+        out.push_str(" · Loading Wasm32 Arena...")
+        return
+    }
+    out.push_str("Loading Wasm32 Arena...")
+}
+
+priv const PLAYGROUND_CSS: str = "\n.bui-pg-wrap{width:100%;max-width:1280px;margin:0 auto;padding:20px 20px 48px;display:flex;flex-direction:column;gap:20px;}\n.bui-pg-header{background:var(--bui-surface);border:1px solid var(--bui-border);border-radius:var(--bui-radius-lg);padding:18px 22px;box-shadow:var(--bui-shadow-sm);display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:14px;}\n.bui-pg-title-group{display:flex;flex-direction:column;gap:8px;min-width:0;}\n.bui-pg-title-group h1{font-size:clamp(22px,2.8vw,30px);font-weight:700;}\n.bui-pg-meta-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;max-width:100%;}\n.bui-pg-meta-row .bui-badge,.bui-pg-panel-head .bui-badge{white-space:normal;overflow-wrap:anywhere;max-width:100%;}\n.bui-pg-controls{display:flex;flex-wrap:wrap;align-items:center;gap:10px;max-width:100%;}\n.bui-pg-seg{display:inline-flex;flex-wrap:wrap;max-width:100%;padding:3px;border-radius:var(--bui-radius-md);background:var(--bui-surface-elevated);border:1px solid var(--bui-border);gap:3px;}\n.bui-pg-seg button{min-height:44px;min-width:44px;padding:8px 14px;border:0;border-radius:var(--bui-radius-sm);background:transparent;color:var(--bui-text-muted);font-weight:600;cursor:pointer;}\n.bui-pg-seg button:hover{color:var(--bui-text);}\n.bui-pg-seg button[aria-pressed=\"true\"]{background:var(--bui-accent);color:var(--bui-accent-ink);}\n.bui-pg-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;align-items:start;}\n.bui-pg-panel{background:var(--bui-surface);border:1px solid var(--bui-border);border-radius:var(--bui-radius-lg);padding:22px;box-shadow:var(--bui-shadow-sm);display:flex;flex-direction:column;gap:16px;min-width:0;}\n.bui-pg-panel-head{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:10px;padding-bottom:12px;border-bottom:1px solid var(--bui-border);}\n.bui-pg-panel-head h2{font-size:20px;font-weight:700;}\n.bui-pg-panel-sub{margin:4px 0 0;font-size:14px;color:var(--bui-text-muted);}\n.bui-pg-color-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;}\n.bui-pg-color-box{display:flex;align-items:center;gap:8px;}\n.bui-pg-picker{width:48px;height:44px;min-width:44px;min-height:44px;padding:3px;border:1px solid var(--bui-border);border-radius:var(--bui-radius-sm);background:var(--bui-surface-elevated);cursor:pointer;flex-shrink:0;}\n.bui-pg-hex{font-family:var(--bui-font-mono);text-transform:uppercase;}\n.bui-pg-ratio-card{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:14px;padding:16px;border-radius:var(--bui-radius-md);background:var(--bui-surface-elevated);border:1px solid var(--bui-border);}\n.bui-pg-ratio-label{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--bui-text-muted);}\n.bui-pg-ratio-val{font-family:var(--bui-font-display);font-size:clamp(32px,4vw,44px);font-weight:700;line-height:1.05;font-variant-numeric:tabular-nums;}\n.bui-pg-pills{display:flex;flex-wrap:wrap;gap:8px;}\n.bui-pg-pill{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:999px;font-size:13px;font-weight:700;border:1px solid var(--bui-border);background:var(--bui-surface);color:var(--bui-text);}\n.bui-pg-pill[data-state=\"pass\"]{background:var(--bui-success);color:var(--bui-success-ink);border-color:transparent;}\n.bui-pg-pill[data-state=\"fail\"]{background:var(--bui-danger);color:var(--bui-danger-ink);border-color:transparent;}\n.bui-pg-ink-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;border-radius:var(--bui-radius-md);border:1px solid var(--bui-border);background:var(--bui-surface-elevated);}\n.bui-pg-swatch{display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:36px;padding:4px 12px;border-radius:var(--bui-radius-sm);border:1px solid var(--bui-border);font-family:var(--bui-font-mono);font-size:13px;font-weight:700;}\n.bui-pg-sample{padding:20px;border-radius:var(--bui-radius-md);border:1px solid var(--bui-border);display:flex;flex-direction:column;gap:8px;}\n.bui-pg-sample-lg{font-family:var(--bui-font-display);font-size:24px;font-weight:700;line-height:1.2;}\n.bui-pg-sample-sm{font-size:15px;line-height:1.55;margin:0;}\n.bui-pg-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;}\n.bui-pg-checks{display:flex;flex-wrap:wrap;gap:10px;}\n.bui-pg-check{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:6px 12px;border:1px solid var(--bui-border);border-radius:var(--bui-radius-sm);background:var(--bui-surface-elevated);font-size:14px;font-weight:600;cursor:pointer;}\n.bui-pg-check input{width:18px;height:18px;margin:0;accent-color:var(--bui-accent);}\n.bui-pg-url-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;border-radius:var(--bui-radius-sm);background:var(--bui-surface-elevated);border:1px solid var(--bui-border);font-size:13px;}\n.bui-pg-preview{min-height:140px;padding:24px 18px;border-radius:var(--bui-radius-md);border:1px dashed var(--bui-border);background:var(--bui-bg);display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:12px;}\n.bui-pg-code{margin:0;border:1px solid var(--bui-border);border-radius:var(--bui-radius-md);background:var(--bui-surface-elevated);overflow:hidden;}\n.bui-pg-code pre{margin:0;padding:14px 16px;overflow-x:auto;font-size:13px;line-height:1.55;white-space:pre-wrap;word-break:break-word;}\n.bui-pg-footer{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;font-size:13px;color:var(--bui-text-muted);padding:4px 2px;}\n@media (max-width:900px){.bui-pg-grid{grid-template-columns:minmax(0,1fr);}.bui-pg-color-row{grid-template-columns:minmax(0,1fr);}}\n@media (max-width:600px){.bui-pg-form-grid{grid-template-columns:minmax(0,1fr);}.bui-pg-wrap{padding:14px 14px 40px;}.bui-pg-header,.bui-pg-panel{padding:16px;}}\n"
+
+priv const PLAYGROUND_BODY_CONTRAST: str = "<section class=\"bui-pg-panel\" aria-labelledby=\"pg-contrast-h\">\n<div class=\"bui-pg-panel-head\">\n<div><h2 id=\"pg-contrast-h\">WCAG 2.2 AA/AAA Contrast Lab</h2><p class=\"bui-pg-panel-sub\">Live sRGB luminance &amp; ink selection via <code>bloodui.wasm</code>.</p></div>\n<span class=\"bui-badge\" data-tone=\"neutral\">Zero Network</span>\n</div>\n<div class=\"bui-pg-color-row\">\n<div class=\"bui-field\"><label class=\"bui-label\" for=\"pg-fg-hex\">Foreground</label><div class=\"bui-pg-color-box\"><input class=\"bui-pg-picker\" id=\"pg-fg-picker\" type=\"color\" value=\"#171923\" aria-label=\"Foreground color picker\"/><input class=\"bui-input bui-pg-hex\" id=\"pg-fg-hex\" type=\"text\" value=\"#171923\" maxlength=\"7\" spellcheck=\"false\" autocomplete=\"off\"/></div></div>\n<div class=\"bui-field\"><label class=\"bui-label\" for=\"pg-bg-hex\">Background</label><div class=\"bui-pg-color-box\"><input class=\"bui-pg-picker\" id=\"pg-bg-picker\" type=\"color\" value=\"#FAF8F4\" aria-label=\"Background color picker\"/><input class=\"bui-input bui-pg-hex\" id=\"pg-bg-hex\" type=\"text\" value=\"#FAF8F4\" maxlength=\"7\" spellcheck=\"false\" autocomplete=\"off\"/></div></div>\n</div>\n<div class=\"bui-cluster\">\n<button class=\"bui-btn bui-btn--sm\" type=\"button\" id=\"pg-swap-colors\">Swap Colors</button>\n<button class=\"bui-btn bui-btn--sm\" type=\"button\" data-pg-pair=\"#171923|#FAF8F4\">Paper Text</button>\n<button class=\"bui-btn bui-btn--sm\" type=\"button\" data-pg-pair=\"#FFFFFF|#1D4ED8\">Accent Ink</button>\n<button class=\"bui-btn bui-btn--sm\" type=\"button\" data-pg-pair=\"#888888|#FFFFFF\">Fail Pair</button>\n</div>\n<div class=\"bui-pg-ratio-card\">\n<div><div class=\"bui-pg-ratio-label\">Contrast Ratio</div><div class=\"bui-pg-ratio-val\" id=\"pg-ratio\" aria-live=\"polite\">—</div></div>\n<div class=\"bui-pg-pills\">\n<span class=\"bui-pg-pill\" id=\"pg-pill-aa-normal\" data-state=\"pending\">AA Normal &gt;= 4.5:1</span>\n<span class=\"bui-pg-pill\" id=\"pg-pill-aa-large\" data-state=\"pending\">AA Large &gt;= 3.0:1</span>\n<span class=\"bui-pg-pill\" id=\"pg-pill-aaa\" data-state=\"pending\">AAA &gt;= 7.0:1</span>\n</div>\n</div>\n<div class=\"bui-pg-ink-row\">\n<div><div class=\"bui-label\">Recommended Ink on Background</div><div class=\"bui-hint\">Computed via <code>bui_pick_ink_rgb</code>: <code id=\"pg-ink-hex\">—</code></div></div>\n<span class=\"bui-pg-swatch\" id=\"pg-ink-swatch\">Aa</span>\n</div>\n<div class=\"bui-pg-sample\" id=\"pg-contrast-sample\" style=\"color:#171923;background-color:#FAF8F4;\">\n<div class=\"bui-pg-sample-lg\">Large Heading Specimen (18pt+ Bold)</div>\n<p class=\"bui-pg-sample-sm\">Normal body text specimen at 15px. Verify crisp readability across light and dark palettes without leaving offline mode.</p>\n</div>\n</section>\n"
+
+priv const PLAYGROUND_BODY_SANDBOX: str = "<section class=\"bui-pg-panel\" aria-labelledby=\"pg-sandbox-h\">\n<div class=\"bui-pg-panel-head\">\n<div><h2 id=\"pg-sandbox-h\">Zero-Alloc Wasm Component &amp; XSS Sandbox</h2><p class=\"bui-pg-panel-sub\">Renders directly into a fixed 64 KB caller arena (16 KB in / 48 KB out).</p></div>\n<span class=\"bui-badge\" id=\"pg-arena-stats\" data-tone=\"neutral\" aria-live=\"polite\">0 / 49152 B fixed arena · 0 heap allocs</span>\n</div>\n<div class=\"bui-pg-form-grid\">\n<div class=\"bui-field\"><label class=\"bui-label\" for=\"pg-comp\">Component</label><select class=\"bui-select\" id=\"pg-comp\"><option value=\"button\">Button</option><option value=\"badge\">Badge</option><option value=\"alert\">Alert</option><option value=\"card\">Card</option><option value=\"popover\">Popover</option></select></div>\n<div class=\"bui-field\"><label class=\"bui-label\" for=\"pg-variant\">Variant / Tone / Placement</label><select class=\"bui-select\" id=\"pg-variant\"><option value=\"0\">Primary</option><option value=\"1\">Secondary</option><option value=\"2\">Ghost</option><option value=\"3\">Danger</option></select></div>\n</div>\n<div class=\"bui-pg-checks\">\n<label class=\"bui-pg-check\"><input type=\"checkbox\" id=\"pg-busy\"/><span>Busy Lock</span></label>\n<label class=\"bui-pg-check\"><input type=\"checkbox\" id=\"pg-disabled\"/><span>Disabled</span></label>\n<label class=\"bui-pg-check\"><input type=\"checkbox\" id=\"pg-open\"/><span>Open</span></label>\n<button class=\"bui-btn bui-btn--danger bui-btn--sm\" type=\"button\" id=\"pg-xss-btn\">Test XSS Payload</button>\n</div>\n<div class=\"bui-field\"><label class=\"bui-label\" for=\"pg-label\">Label / Title</label><input class=\"bui-input\" id=\"pg-label\" type=\"text\" value=\"Deploy Release\" autocomplete=\"off\"/></div>\n<div class=\"bui-field\"><label class=\"bui-label\" for=\"pg-body\">Body / Message</label><input class=\"bui-input\" id=\"pg-body\" type=\"text\" value=\"Rendered inside a fixed 64 KB Wasm32 byte arena.\" autocomplete=\"off\"/></div>\n<div class=\"bui-field\"><label class=\"bui-label\" for=\"pg-url\">URL Sanitizer Test</label><input class=\"bui-input bui-mono\" id=\"pg-url\" type=\"text\" value=\"/docs/getting-started\" spellcheck=\"false\" autocomplete=\"off\"/></div>\n<div class=\"bui-pg-url-bar\"><span class=\"bui-muted\"><code>bui_sanitize_url</code> output:</span><code id=\"pg-url-out\">—</code></div>\n<div class=\"bui-pg-preview\" id=\"pg-preview\" aria-live=\"polite\"><span class=\"bui-muted\">Rendered Wasm component preview appears here.</span></div>\n<div class=\"bui-pg-code bui-code-block\">\n<div class=\"bui-code-header\"><span>Escaped HTML Output</span><button class=\"bui-code-copy\" type=\"button\" data-bui-copy-code>Copy</button></div>\n<pre><code id=\"pg-html-out\"></code></pre>\n</div>\n</section>\n"
+
+priv const PLAYGROUND_JS: str = "const ARENA_SIZE=65536,IN_CAP=16384,OUT_CAP=49152;\nconst byId=(id)=>document.getElementById(id);\nconst enc=new TextEncoder(),dec=new TextDecoder('utf-8');\nconst OPTIONS={button:['Primary','Secondary','Ghost','Danger'],badge:['Neutral','Accent','Success','Warning','Danger'],alert:['Info','Success','Warning','Danger'],card:['Neutral','Accent','Success','Warning','Danger'],popover:['bottom-start','bottom-center','bottom-end','top-start','top-center','top-end']};\nlet ex=null,ARENA_BASE=0,outPtr=0,inCursor=0,activePreset=PG_INIT.preset|0;\nconst resetIn=()=>{inCursor=0;};\nconst writeStr=(s)=>{\n  const mem=new Uint8Array(ex.memory.buffer);\n  const avail=IN_CAP-inCursor;\n  if(avail<=0)return [ARENA_BASE+IN_CAP,0];\n  const dst=mem.subarray(ARENA_BASE+inCursor,ARENA_BASE+IN_CAP);\n  const res=enc.encodeInto(String(s||''),dst);\n  const ptr=(ARENA_BASE+inCursor)>>>0;\n  inCursor+=res.written;\n  return [ptr,res.written];\n};\nconst readOut=(n)=>{\n  if(n<=0)return '';\n  const mem=new Uint8Array(ex.memory.buffer);\n  const len=n>OUT_CAP?OUT_CAP:n;\n  return dec.decode(mem.subarray(outPtr,outPtr+len));\n};\nconst fmtKb=(b)=>(b/1024).toFixed(1)+' KB';\nconst parseHex=(raw)=>{\n  const s=String(raw||'').trim().replace(/^#/,'');\n  if(/^[0-9a-fA-F]{3}$/.test(s)){\n    const r=parseInt(s[0],16)*17,g=parseInt(s[1],16)*17,b=parseInt(s[2],16)*17;\n    return (r<<16)|(g<<8)|b;\n  }\n  if(/^[0-9a-fA-F]{6}$/.test(s))return parseInt(s,16);\n  return -1;\n};\nconst toHex=(rgb)=>'#'+((rgb>>>0)&0xFFFFFF).toString(16).toUpperCase().padStart(6,'0');\nconst setPill=(id,pass,label)=>{\n  const el=byId(id);\n  if(!el)return;\n  el.setAttribute('data-state',pass?'pass':'fail');\n  el.textContent=(pass?'PASS · ':'FAIL · ')+label;\n};\nconst applyThemeVars=()=>{\n  document.querySelectorAll('[data-pg-preset]').forEach((b)=>{\n    b.setAttribute('aria-pressed',Number(b.getAttribute('data-pg-preset'))===activePreset?'true':'false');\n  });\n  if(!ex||!ex.bui_render_theme_vars)return;\n  const mode=document.documentElement.getAttribute('data-theme')==='dark'?1:0;\n  const n=ex.bui_render_theme_vars(activePreset,mode,outPtr,OUT_CAP);\n  const css=readOut(n);\n  const tag=byId('pg-theme-override');\n  if(tag&&css)tag.textContent=css.indexOf('{')>=0?css:':root,[data-theme=\"light\"],[data-theme=\"dark\"]{'+css+'}';\n};\nconst updateContrast=()=>{\n  const fgRgb=parseHex(byId('pg-fg-hex').value),bgRgb=parseHex(byId('pg-bg-hex').value);\n  const sample=byId('pg-contrast-sample');\n  if(fgRgb>=0&&bgRgb>=0){\n    const fgStr=toHex(fgRgb),bgStr=toHex(bgRgb);\n    byId('pg-fg-picker').value=fgStr.toLowerCase();\n    byId('pg-bg-picker').value=bgStr.toLowerCase();\n    if(sample){sample.style.color=fgStr;sample.style.backgroundColor=bgStr;}\n  }\n  if(fgRgb<0||bgRgb<0||!ex){\n    byId('pg-ratio').textContent='—';\n    return;\n  }\n  const x100=ex.bui_contrast_ratio_x100(fgRgb>>>0,bgRgb>>>0);\n  const lvl=ex.bui_wcag_level(fgRgb>>>0,bgRgb>>>0);\n  const ink=ex.bui_pick_ink_rgb(bgRgb>>>0)>>>0;\n  byId('pg-ratio').textContent=(x100/100).toFixed(2)+':1';\n  setPill('pg-pill-aa-normal',lvl>=2,'AA Normal >= 4.5:1');\n  setPill('pg-pill-aa-large',lvl>=1,'AA Large >= 3.0:1');\n  setPill('pg-pill-aaa',lvl>=3,'AAA >= 7.0:1');\n  const inkHex=toHex(ink),sw=byId('pg-ink-swatch');\n  byId('pg-ink-hex').textContent=inkHex;\n  if(sw){sw.textContent=inkHex;sw.style.backgroundColor=toHex(bgRgb);sw.style.color=inkHex;}\n};\nconst syncVariants=()=>{\n  const comp=byId('pg-comp').value,sel=byId('pg-variant'),opts=OPTIONS[comp]||OPTIONS.button;\n  sel.innerHTML='';\n  opts.forEach((name,idx)=>{\n    const o=document.createElement('option');\n    o.value=String(idx);o.textContent=name;sel.appendChild(o);\n  });\n};\nconst renderComponent=()=>{\n  if(!ex)return;\n  const comp=byId('pg-comp').value,variant=parseInt(byId('pg-variant').value,10)||0;\n  const label=byId('pg-label').value,body=byId('pg-body').value,url=byId('pg-url').value;\n  const busy=byId('pg-busy').checked?1:0,dis=byId('pg-disabled').checked?1:0,open=byId('pg-open').checked?1:0;\n  resetIn();\n  const [up,ul]=writeStr(url);\n  const urlN=ex.bui_sanitize_url(up,ul,outPtr,OUT_CAP);\n  byId('pg-url-out').textContent=readOut(urlN)||'#';\n  resetIn();\n  let written=0;\n  if(comp==='button'){\n    const [ip,il]=writeStr('pg-demo-btn'),[lp,ll]=writeStr(label);\n    written=ex.bui_render_button(ip,il,lp,ll,variant,busy,dis,outPtr,OUT_CAP);\n  }else if(comp==='badge'){\n    const [lp,ll]=writeStr(label);\n    written=ex.bui_render_badge(lp,ll,variant,outPtr,OUT_CAP);\n  }else if(comp==='alert'){\n    const [tp,tl]=writeStr(label),[mp,ml]=writeStr(body);\n    written=ex.bui_render_alert(tp,tl,mp,ml,variant,outPtr,OUT_CAP);\n  }else if(comp==='card'){\n    const [hp,hl]=writeStr(label),[bp,bl]=writeStr(body);\n    written=ex.bui_render_card(hp,hl,bp,bl,variant,outPtr,OUT_CAP);\n  }else{\n    const [ip,il]=writeStr('pg-demo-pop'),[trp,trl]=writeStr(label||'Inspect');\n    const [tp,tl]=writeStr(label),[bp,bl]=writeStr(body);\n    written=ex.bui_render_popover(ip,il,trp,trl,tp,tl,bp,bl,variant,open,outPtr,OUT_CAP);\n  }\n  const html=readOut(written);\n  byId('pg-preview').innerHTML=html;\n  byId('pg-html-out').textContent=html;\n  const stats=byId('pg-arena-stats');\n  if(stats)stats.textContent=(written>=0?written:0)+' / '+OUT_CAP+' B fixed arena · 0 heap allocs';\n};\nconst wireUi=()=>{\n  document.querySelectorAll('[data-pg-preset]').forEach((btn)=>{\n    btn.addEventListener('click',()=>{activePreset=Number(btn.getAttribute('data-pg-preset'))||0;applyThemeVars();});\n  });\n  byId('pg-fg-picker').addEventListener('input',(e)=>{byId('pg-fg-hex').value=e.target.value.toUpperCase();updateContrast();});\n  byId('pg-bg-picker').addEventListener('input',(e)=>{byId('pg-bg-hex').value=e.target.value.toUpperCase();updateContrast();});\n  byId('pg-fg-hex').addEventListener('input',updateContrast);\n  byId('pg-bg-hex').addEventListener('input',updateContrast);\n  byId('pg-swap-colors').addEventListener('click',()=>{\n    const fg=byId('pg-fg-hex').value,bg=byId('pg-bg-hex').value;\n    byId('pg-fg-hex').value=bg;byId('pg-bg-hex').value=fg;updateContrast();\n  });\n  document.querySelectorAll('[data-pg-pair]').forEach((btn)=>{\n    btn.addEventListener('click',()=>{\n      const parts=(btn.getAttribute('data-pg-pair')||'').split('|');\n      if(parts.length===2){byId('pg-fg-hex').value=parts[0];byId('pg-bg-hex').value=parts[1];updateContrast();}\n    });\n  });\n  byId('pg-comp').addEventListener('change',()=>{syncVariants();renderComponent();});\n  ['pg-variant','pg-busy','pg-disabled','pg-open'].forEach((id)=>byId(id).addEventListener('change',renderComponent));\n  ['pg-label','pg-body','pg-url'].forEach((id)=>byId(id).addEventListener('input',renderComponent));\n  byId('pg-xss-btn').addEventListener('click',()=>{\n    byId('pg-label').value='<img src=x onerror=alert(1)>';\n    byId('pg-body').value='<b>Injected</b><script>alert(1)<'+'/script>';\n    byId('pg-url').value='javascript:alert(1)';\n    renderComponent();\n  });\n  new MutationObserver(()=>applyThemeVars()).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});\n};\nconst bootWasm=async()=>{\n  wireUi();\n  const st=byId('pg-wasm-status');\n  if(!WASM_B64){\n    if(st){st.textContent='Wasm bundle not embedded';st.setAttribute('data-tone','warning');}\n    updateContrast();\n    return;\n  }\n  try{\n    const wasmBytes=Uint8Array.from(atob(WASM_B64),(c)=>c.charCodeAt(0));\n    const inst=await WebAssembly.instantiate(wasmBytes,{});\n    ex=inst.instance.exports;\n    if(ex.__wasm_call_ctors)ex.__wasm_call_ctors();\n    ARENA_BASE=ex.blood_alloc?(ex.blood_alloc(ARENA_SIZE,16)>>>0):0;\n    if(!ARENA_BASE){\n      const prev=ex.memory.buffer.byteLength;\n      ex.memory.grow(1);\n      ARENA_BASE=prev>>>0;\n    }\n    outPtr=(ARENA_BASE+IN_CAP)>>>0;\n    const abi=ex.bui_abi_version?ex.bui_abi_version():0;\n    const rawSz=PG_INIT.rawBytes>0?PG_INIT.rawBytes:wasmBytes.length;\n    const gzPart=PG_INIT.gzipBytes>0?' · '+fmtKb(PG_INIT.gzipBytes)+' gz':'';\n    if(st){\n      st.textContent=fmtKb(rawSz)+' raw'+gzPart+' · ABI v'+abi+' · Wasm32 Arena Ready';\n      st.setAttribute('data-tone','success');\n    }\n    applyThemeVars();\n    updateContrast();\n    renderComponent();\n  }catch(err){\n    if(st){st.textContent='Wasm init error: '+(err&&err.message?err.message:String(err));st.setAttribute('data-tone','danger');}\n  }\n};\nbootWasm();\n"
+
+priv fn pg_push_head(mut out: std.bytes.Bytes, title: str, theme_css: str) {
+    out.push_str("<head>\n<meta charset=\"utf-8\"/>\n")
+    out.push_str("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/>\n")
+    out.push_str("<title>")
+    bloodui.core.push_escaped_html(mut out, title)
+    out.push_str("</title>\n<style>\n")
+    out.push_str(theme_css)
+    out.push_str(PLAYGROUND_CSS)
+    out.push_str("</style>\n<style id=\"pg-theme-override\"></style>\n</head>\n")
+}
+
+priv fn pg_push_preset_btn(mut out: std.bytes.Bytes, idx: u64, label: str, active: bool) {
+    out.push_str("<button type=\"button\" data-pg-preset=\"")
+    out.push_u64(idx)
+    out.push_str("\" aria-pressed=\"")
+    out.push_str(if active { "true" } else { "false" })
+    out.push_str("\">")
+    out.push_str(label)
+    out.push_str("</button>")
+}
+
+priv fn pg_push_header(mut out: std.bytes.Bytes, cfg: PlaygroundConfig, has_wasm: bool) {
+    let idx = pg_preset_index(cfg.preset)
+    let is_dark = pg_mode_is_dark(cfg.default_mode)
+    let status_tone = if has_wasm { "neutral" } else { "warning" }
+    out.push_str("<header class=\"bui-pg-header\">\n<div class=\"bui-pg-title-group\">\n<h1>")
+    bloodui.core.push_escaped_html(mut out, cfg.title)
+    out.push_str("</h1>\n<div class=\"bui-pg-meta-row\">\n<span class=\"bui-badge\" id=\"pg-wasm-status\" data-tone=\"")
+    out.push_str(status_tone)
+    out.push_str("\" aria-live=\"polite\">")
+    pg_push_initial_status(mut out, has_wasm, cfg.wasm_raw_bytes, cfg.wasm_gzip_bytes)
+    out.push_str("</span>\n</div>\n</div>\n<div class=\"bui-pg-controls\">\n<div class=\"bui-pg-seg\" role=\"group\" aria-label=\"Theme preset\">")
+    pg_push_preset_btn(mut out, 0u64, "Paper", idx == 0u64)
+    pg_push_preset_btn(mut out, 1u64, "Obsidian", idx == 1u64)
+    pg_push_preset_btn(mut out, 2u64, "Forest", idx == 2u64)
+    out.push_str("</div>\n<button class=\"bui-btn\" type=\"button\" data-bui-theme-toggle aria-pressed=\"")
+    out.push_str(if is_dark { "true" } else { "false" })
+    out.push_str("\">Toggle Theme</button>\n</div>\n</header>\n")
+}
+
+priv fn pg_push_scripts(mut out: std.bytes.Bytes, cfg: PlaygroundConfig, raw_b64: str, trusted_b64: bool) {
+    out.push_str("<script>")
+    out.push_str(render_progressive_js())
+    out.push_str("</script>\n<script>\n(()=>{\nconst WASM_B64=\"")
+    if trusted_b64 {
+        out.push_str(raw_b64)
+    } else {
+        push_sanitized_base64(mut out, raw_b64)
+    }
+    out.push_str("\";\nconst PG_INIT={preset:")
+    out.push_u64(pg_preset_index(cfg.preset))
+    out.push_str(",rawBytes:")
+    out.push_u64(cfg.wasm_raw_bytes)
+    out.push_str(",gzipBytes:")
+    out.push_u64(cfg.wasm_gzip_bytes)
+    out.push_str("};\n")
+    out.push_str(PLAYGROUND_JS)
+    out.push_str("})();\n</script>\n")
+}
+
+priv fn render_offline_playground_impl(cfg: PlaygroundConfig, trusted_b64: bool) -> str {
+    let has_wasm = if trusted_b64 { !cfg.wasm_base64.is_empty() } else { has_any_base64_byte(cfg.wasm_base64) }
+    let theme_css = bloodui.themes.emit_theme_css(cfg.preset)
+    let cap = 26624u64 + cfg.title.len() * 2u64 + theme_css.len() + cfg.wasm_base64.len()
+    let out = std.bytes.Bytes.with_capacity(cap)
+    out.push_str("<!DOCTYPE html>\n<html lang=\"en\" data-theme=\"")
+    out.push_str(theme_mode_attr(cfg.default_mode))
+    out.push_str("\">\n")
+    pg_push_head(mut out, cfg.title, theme_css)
+    out.push_str("<body>\n<a class=\"bui-skip\" href=\"#bui-main\">Skip to main content</a>\n<div class=\"bui-pg-wrap\">\n")
+    pg_push_header(mut out, cfg, has_wasm)
+    out.push_str("<main id=\"bui-main\" class=\"bui-pg-grid\" tabindex=\"-1\">\n")
+    out.push_str(PLAYGROUND_BODY_CONTRAST)
+    out.push_str(PLAYGROUND_BODY_SANDBOX)
+    out.push_str("</main>\n<footer class=\"bui-pg-footer\"><span>bloodui · Offline Single-File Wasm32 Playground</span><span>64 KB fixed caller arena · Zero CDN · Zero tracking</span></footer>\n</div>\n")
+    pg_push_scripts(mut out, cfg, cfg.wasm_base64, trusted_b64)
+    out.push_str("</body>\n</html>\n")
+    bytes_to_str(move out)
+}
+
+/// Renders a complete single-file offline HTML5 WCAG Contrast & Component Playground embedding `bloodui.wasm`.
+pub fn render_offline_playground(cfg: PlaygroundConfig) -> str {
+    render_offline_playground_impl(cfg, false)
+}
+
+/// Renders the offline single-file HTML WCAG & Component Playground pre-bundled with the compiled `bloodui.wasm` arena binary.
+pub fn render_embedded_offline_playground(
+    preset: bloodui.themes.ThemePresetId,
+    mode: bloodui.themes.ThemeMode,
+) -> str {
+    render_offline_playground_impl(
+        PlaygroundConfig {
+            preset: preset,
+            default_mode: mode,
+            wasm_base64: WASM_BASE64,
+            wasm_raw_bytes: WASM_RAW_BYTES,
+            wasm_gzip_bytes: WASM_GZIP_BYTES,
+        },
+        true,
+    )
+}

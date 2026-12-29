@@ -1,0 +1,108 @@
+namespace bloodui.core
+
+test "render_skeleton emits role=status, aria-busy, clamped lines, and sanitized dimensions" {
+    let def = render_skeleton(SkeletonProps {})
+    assert def.contains("<div class=\"bui-skeleton-group\" role=\"status\" aria-busy=\"true\" aria-label=\"Loading...\">")
+    assert def.contains("<span class=\"bui-skeleton bui-skeleton--line\" aria-hidden=\"true\"></span>")
+    assert !def.contains("style=")
+
+    let circle = render_skeleton(SkeletonProps {
+        variant: .Circle,
+        width: "48px",
+        height: "48px",
+        lines: 0u64,
+        label: "Loading avatar",
+    })
+    assert circle.contains("aria-label=\"Loading avatar\"")
+    assert circle.contains("class=\"bui-skeleton bui-skeleton--circle\" aria-hidden=\"true\" style=\"width:48px;height:48px\"")
+
+    let card = render_skeleton(SkeletonProps {
+        variant: .Card,
+        width: "100%",
+        height: "180px",
+        lines: 2u64,
+        label: "",
+    })
+    assert card.contains("aria-label=\"Loading...\"")
+    assert card.contains("class=\"bui-skeleton bui-skeleton--card\" aria-hidden=\"true\" style=\"width:100%;height:180px\"")
+
+    // Lines clamped to [1, 20]
+    let many = render_skeleton(SkeletonProps { lines: 99u64 })
+    let count: u64 = 0u64
+    let raw: [u8] = many
+    let i: u64 = 0u64
+    while i + 5u64 < raw.len() {
+        if many[i..i + 5u64] == "<span" {
+            count = count + 1u64
+        }
+        i = i + 1u64
+    }
+    assert count == 20u64
+}
+
+test "render_skeleton blocks CSS and HTML injection in width, height, and label" {
+    let hostile = render_skeleton(SkeletonProps {
+        variant: .Line,
+        width: "100px; background: url(javascript:alert(1))",
+        height: "\"onmouseover=\"alert(1)",
+        lines: 1u64,
+        label: "\" onload=\"alert(1)\"><script>x</script>",
+    })
+    assert !hostile.contains("style=")
+    assert !hostile.contains("javascript:")
+    assert !hostile.contains("onmouseover=")
+    assert !hostile.contains("<script>")
+    assert hostile.contains("&quot; onload=&quot;alert(1)&quot;&gt;&lt;script&gt;x&lt;/script&gt;")
+
+    let expr = render_skeleton(SkeletonProps {
+        width: "expression(alert(1))",
+        height: "calc(100% - 16px)",
+    })
+    assert expr.contains("style=\"height:calc(100% - 16px)\"")
+    assert !expr.contains("expression(")
+}
+
+test "render_breadcrumb renders empty string for empty list and accessible trail otherwise" {
+    assert render_breadcrumb(BreadcrumbProps {}) == ""
+
+    let single = render_breadcrumb(BreadcrumbProps {
+        items: [BreadcrumbItem { label: "Home", href: "/" }],
+    })
+    assert single == "<nav class=\"bui-breadcrumb\" aria-label=\"Breadcrumb\"><ol class=\"bui-breadcrumb-list\"><li class=\"bui-breadcrumb-item\"><span class=\"bui-breadcrumb-current\" aria-current=\"page\">Home</span></li></ol></nav>"
+
+    let trail = render_breadcrumb(BreadcrumbProps {
+        items: [
+            BreadcrumbItem { label: "Home", href: "/" },
+            BreadcrumbItem { label: "Docs", href: "/docs" },
+            BreadcrumbItem { label: "Section", href: "" },
+            BreadcrumbItem { label: "Breadcrumb", href: "/docs/breadcrumb" },
+        ],
+        aria_label: "Page path",
+        separator: ">",
+    })
+    assert trail.contains("aria-label=\"Page path\"")
+    assert trail.contains("<a class=\"bui-breadcrumb-link\" href=\"/\">Home</a>")
+    assert trail.contains("<a class=\"bui-breadcrumb-link\" href=\"/docs\">Docs</a>")
+    assert trail.contains("<span class=\"bui-breadcrumb-text\">Section</span>")
+    assert trail.contains("<span class=\"bui-breadcrumb-current\" aria-current=\"page\">Breadcrumb</span>")
+    assert !trail.contains("/docs/breadcrumb")
+    assert trail.contains("<span class=\"bui-breadcrumb-sep\" aria-hidden=\"true\">&gt;</span>")
+}
+
+test "render_breadcrumb honors explicit current flag and sanitizes hostile hrefs and labels" {
+    let explicit = render_breadcrumb(BreadcrumbProps {
+        items: [
+            BreadcrumbItem { label: "Root", href: "javascript:alert(1)" },
+            BreadcrumbItem { label: "<b>Now</b>", href: "/now", current: true },
+            BreadcrumbItem { label: "Next", href: "/next" },
+        ],
+        aria_label: "",
+        separator: "",
+    })
+    assert explicit.contains("aria-label=\"Breadcrumb\"")
+    assert explicit.contains("<span class=\"bui-breadcrumb-sep\" aria-hidden=\"true\">/</span>")
+    assert explicit.contains("<a class=\"bui-breadcrumb-link\" href=\"#\">Root</a>")
+    assert !explicit.contains("javascript:")
+    assert explicit.contains("<span class=\"bui-breadcrumb-current\" aria-current=\"page\">&lt;b&gt;Now&lt;/b&gt;</span>")
+    assert explicit.contains("<a class=\"bui-breadcrumb-link\" href=\"/next\">Next</a>")
+}

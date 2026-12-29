@@ -1,0 +1,85 @@
+namespace bloodui.core
+
+priv fn tip_btn() -> str {
+    "<button type=\"button\" class=\"bui-btn\">Save</button>"
+}
+
+test "render_tooltip emits role=tooltip bubble with describedby on the trigger's first tag" {
+    let html = render_tooltip(TooltipProps { id: "save-tip", text: "Saves a draft", trigger_html: tip_btn() })
+    assert html.starts_with("<span class=\"bui-tooltip\" data-bui-tooltip>")
+    assert html.contains("<button aria-describedby=\"save-tip\" type=\"button\" class=\"bui-btn\">Save</button>")
+    assert html.contains("<span class=\"bui-tooltip-bubble\" role=\"tooltip\" id=\"save-tip\" data-placement=\"top-center\">Saves a draft</span>")
+    assert !html.contains("aria-labelledby")
+    assert html.ends_with("</span></span>")
+}
+
+test "render_tooltip label_trigger names icon-only buttons via aria-labelledby" {
+    let icon = "  <button type=\"button\" class=\"bui-btn bui-btn--ghost\"><svg aria-hidden=\"true\"></svg></button>"
+    let html = render_tooltip(TooltipProps { id: "del", text: "Delete row", trigger_html: icon, label_trigger: true })
+    assert html.contains("  <button aria-labelledby=\"del\" type=\"button\"")
+    assert html.contains("role=\"tooltip\" id=\"del\"")
+    assert !html.contains("aria-describedby")
+}
+
+test "render_tooltip data-placement covers all 10 popover placements" {
+    let ps: Vec<PopoverPlacement> = [.BottomStart, .BottomCenter, .BottomEnd, .TopStart, .TopCenter, .TopEnd, .RightStart, .RightCenter, .LeftStart, .LeftCenter]
+    for p in ps {
+        let html = render_tooltip(TooltipProps { id: "t", text: "Hint", trigger_html: tip_btn(), placement: p })
+        assert html.contains("data-placement=\"${placement_attr(p)}\"")
+    }
+    let flipped = render_tooltip(TooltipProps { id: "t", text: "Hint", trigger_html: tip_btn(), placement: flip_placement(.TopCenter) })
+    assert flipped.contains("data-placement=\"bottom-center\"")
+}
+
+test "render_tooltip escapes text and sanitizes id against attribute injection" {
+    let html = render_tooltip(TooltipProps {
+        id: "x\" onmouseover=\"alert(1)",
+        text: "<img src=x onerror=alert(1)> & \"q\"",
+        trigger_html: tip_btn(),
+    })
+    assert !html.contains("<img")
+    assert !html.contains("onmouseover=\"")
+    assert html.contains("&lt;img src=x onerror=alert(1)&gt; &amp; &quot;q&quot;")
+    assert html.contains("aria-describedby=\"xonmouseoveralert1\"")
+    assert html.contains("id=\"xonmouseoveralert1\"")
+}
+
+test "render_tooltip empty text returns trigger only and empty trigger returns nothing" {
+    assert render_tooltip(TooltipProps { id: "t", text: "", trigger_html: tip_btn() }) == tip_btn()
+    assert render_tooltip(TooltipProps { id: "t", text: "Hint", trigger_html: "" }) == ""
+    assert !render_tooltip(TooltipProps { text: "", trigger_html: tip_btn() }).contains("role=\"tooltip\"")
+}
+
+test "render_tooltip wraps text-only triggers in a focusable span" {
+    let html = render_tooltip(TooltipProps { id: "abbr", text: "Annual recurring revenue", trigger_html: "ARR" })
+    assert html.contains("<span class=\"bui-tooltip-trigger\" tabindex=\"0\" aria-describedby=\"abbr\">ARR</span>")
+    let cmt = render_tooltip(TooltipProps { id: "c", text: "Hint", trigger_html: "<!-- x --><b>y</b>" })
+    assert cmt.contains("tabindex=\"0\" aria-describedby=\"c\"><!-- x --><b>y</b></span>")
+}
+
+test "render_tooltip missing id derives a stable per-text id shared by trigger and bubble" {
+    let a = render_tooltip(TooltipProps { text: "Copy link", trigger_html: tip_btn() })
+    let b = render_tooltip(TooltipProps { text: "Copy link", trigger_html: tip_btn() })
+    let c = render_tooltip(TooltipProps { text: "Copy text", trigger_html: tip_btn() })
+    assert a == b
+    assert a != c
+    assert a.contains("aria-describedby=\"bui-tip-")
+    assert a.contains("role=\"tooltip\" id=\"bui-tip-")
+    let only_bad = render_tooltip(TooltipProps { id: "<>", text: "Hint", trigger_html: tip_btn() })
+    assert only_bad.contains("aria-describedby=\"bui-id\"")
+    assert only_bad.contains("id=\"bui-id\"")
+}
+
+test "render_tooltip keeps disabled reasons and existing labels in a single ARIA attribute" {
+    let btn = render_button(ButtonProps { id: "save", label: "Save", disabled_reason: "Read only" })
+    let html = render_tooltip(TooltipProps { id: "tip", text: "Save draft", trigger_html: btn })
+    assert html.contains("aria-describedby=\"tip save-reason\"")
+    assert !html.contains("<button aria-describedby=")
+    let icon = "<button title=\"x > aria-labelledby='fake'\" aria-labelledby = 'label'>x</button>"
+    let label = render_tooltip(TooltipProps { id: "x", text: "Close", trigger_html: icon, label_trigger: true })
+    assert label.contains("aria-labelledby = 'x label'")
+    assert label.contains("aria-labelledby='fake'")
+    let nested = "<button><span aria-describedby=\"other\">Save</span></button>"
+    let child = render_tooltip(TooltipProps { id: "tip", text: "Draft", trigger_html: nested })
+    assert child.contains("<button aria-describedby=\"tip\"><span aria-describedby=\"other\">")
+}

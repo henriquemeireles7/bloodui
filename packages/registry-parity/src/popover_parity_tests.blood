@@ -1,0 +1,93 @@
+namespace bloodui.registry_parity
+
+// registry/components/{popover,tooltip,focus-keymap}.blood vs
+// packages/core/src/{popover,tooltip,focus_keymap}.blood.
+
+priv fn placement_pair(i: u64) -> (PopoverPlacement, bloodui.core.PopoverPlacement) {
+    match i % 10u64 {
+        0u64 => (.BottomStart, .BottomStart)
+        1u64 => (.BottomCenter, .BottomCenter)
+        2u64 => (.BottomEnd, .BottomEnd)
+        3u64 => (.TopStart, .TopStart)
+        4u64 => (.TopCenter, .TopCenter)
+        5u64 => (.TopEnd, .TopEnd)
+        6u64 => (.RightStart, .RightStart)
+        7u64 => (.RightCenter, .RightCenter)
+        8u64 => (.LeftStart, .LeftStart)
+        _ => (.LeftCenter, .LeftCenter)
+    }
+}
+
+priv fn check_position(p: u64, x: f64, y: f64, w: f64, vw: f64) {
+    let (rp, lp) = placement_pair(p)
+    let reg = compute_popover_position(Rect { x: x, y: y, width: w, height: 24.0 }, 240.0, 160.0, Viewport { width: vw, height: 600.0 }, rp, 8.0)
+    let lib = bloodui.core.compute_popover_position(bloodui.core.Rect { x: x, y: y, width: w, height: 24.0 }, 240.0, 160.0, bloodui.core.Viewport { width: vw, height: 600.0 }, lp, 8.0)
+    assert placement_attr(reg.placement) == bloodui.core.placement_attr(lib.placement)
+    assert "${reg.x},${reg.y},${reg.flipped},${reg.clamped},${reg.max_width},${reg.max_height}" == "${lib.x},${lib.y},${lib.flipped},${lib.clamped},${lib.max_width},${lib.max_height}"
+    assert placement_attr(flip_placement(rp)) == bloodui.core.placement_attr(bloodui.core.flip_placement(lp))
+}
+
+priv fn check_popover_tooltip(s: str, id: str, p: u64) {
+    let (rp, lp) = placement_pair(p)
+    let slot = "<p>trusted body</p>"
+    let reg = render_popover(PopoverProps {
+        id: id.clone(), trigger_label: s.clone(), title: s.clone(), body_html: slot.clone(), open: p % 2u64 == 0u64,
+        placement: rp, offset_px: p * 7u64, close_label: s.clone(),
+    })
+    let lib = bloodui.core.render_popover(bloodui.core.PopoverProps {
+        id: id.clone(), trigger_label: s.clone(), title: s.clone(), body_html: slot.clone(), open: p % 2u64 == 0u64,
+        placement: lp, offset_px: p * 7u64, close_label: s.clone(),
+    })
+    assert_same_safe(reg, lib)
+    let trig = "<button type=\"button\">i</button>"
+    let reg_t = render_tooltip(TooltipProps { id: id.clone(), text: s.clone(), trigger_html: trig.clone(), placement: rp, label_trigger: p % 2u64 == 1u64 })
+    let lib_t = bloodui.core.render_tooltip(bloodui.core.TooltipProps { id: id.clone(), text: s.clone(), trigger_html: trig.clone(), placement: lp, label_trigger: p % 2u64 == 1u64 })
+    assert_same_safe(reg_t, lib_t)
+}
+
+priv fn check_keymap(s: str, id: str) {
+    let combo = KeyCombo { key: s.clone(), ctrl: true, shift: true }
+    let lcombo = bloodui.core.KeyCombo { key: s.clone(), ctrl: true, shift: true }
+    assert normalize_key_name(s) == bloodui.core.normalize_key_name(s)
+    assert format_key_combo(combo) == bloodui.core.format_key_combo(lcombo)
+    assert_same_safe(render_kbd_shortcut(combo), bloodui.core.render_kbd_shortcut(lcombo))
+    let evt = KeyEvent { key: s.clone(), ctrl: true, shift: true }
+    let levt = bloodui.core.KeyEvent { key: s.clone(), ctrl: true, shift: true }
+    assert key_combo_matches(combo, evt) == bloodui.core.key_combo_matches(lcombo, levt)
+    let binds = [KeyBinding { context: s.clone(), combo: combo, action: s.clone(), label: s.clone() }, KeyBinding { combo: KeyCombo { key: "k", meta: true }, action: "open", enabled: false }]
+    let lbinds = [bloodui.core.KeyBinding { context: s.clone(), combo: lcombo, action: s.clone(), label: s.clone() }, bloodui.core.KeyBinding { combo: bloodui.core.KeyCombo { key: "k", meta: true }, action: "open", enabled: false }]
+    let ctxs: Vec<str> = [s.clone(), "global"]
+    let hit = resolve_keymap(binds, ctxs, evt)
+    let lhit = bloodui.core.resolve_keymap(lbinds, ctxs, levt)
+    assert hit.is_some() == lhit.is_some()
+    assert_same_safe(render_keymap_cheatsheet(id, s, binds), bloodui.core.render_keymap_cheatsheet(id, s, lbinds))
+    let ring = FocusRing { id: id.clone(), restore_id: s.clone(), nodes: [FocusNode { id: s.clone(), group: s.clone() }, FocusNode { id: "b", disabled: true }, FocusNode { id: "c", tab_index: -1i32 }, FocusNode { id: "d", hidden: true }] }
+    let lring = bloodui.core.FocusRing { id: id.clone(), restore_id: s.clone(), nodes: [bloodui.core.FocusNode { id: s.clone(), group: s.clone() }, bloodui.core.FocusNode { id: "b", disabled: true }, bloodui.core.FocusNode { id: "c", tab_index: -1i32 }, bloodui.core.FocusNode { id: "d", hidden: true }] }
+    assert_same_safe(render_focus_scope_attrs(ring), bloodui.core.render_focus_scope_attrs(lring))
+    assert focus_group_ids(ring, s) == bloodui.core.focus_group_ids(lring, s)
+    assert next_focus_id(ring, s, .Next) == bloodui.core.next_focus_id(lring, s, .Next)
+    assert next_focus_id(ring, "c", .Prev) == bloodui.core.next_focus_id(lring, "c", .Prev)
+    assert next_focus_id(ring, "", .First) == bloodui.core.next_focus_id(lring, "", .First)
+    assert next_focus_id(ring, s, .Last) == bloodui.core.next_focus_id(lring, s, .Last)
+}
+
+test "popover geometry, popover, tooltip and focus keymap are byte-identical" {
+    let texts = hostile_texts()
+    let ids = hostile_ids()
+    let i: u64 = 0u64
+    while i < texts.len() {
+        check_popover_tooltip(texts[i], ids[i % ids.len()], i)
+        check_keymap(texts[i], ids[i % ids.len()])
+        i = i + 1u64
+    }
+    let xs: Vec<f64> = [-50.0, 0.0, 10.0, 300.0, 790.0, 5000.0, std.f64.NAN, std.f64.INFINITY]
+    let p: u64 = 0u64
+    while p < 10u64 {
+        for x in xs {
+            check_position(p, x, x, 40.0, 800.0)
+            check_position(p, 100.0, x, x, 320.0)
+            check_position(p, x, 580.0, 10.0, 0.0)
+        }
+        p = p + 1u64
+    }
+}

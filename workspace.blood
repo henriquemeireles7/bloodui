@@ -1,0 +1,15 @@
+Workspace {
+    members: [
+        "packages/core",
+        "packages/themes",
+        "packages/site",
+        "packages/cli",
+        "packages/wasm",
+        "packages/registry-parity",
+    ]
+    toolchain: "0.0.23"
+    grants: [
+        Grant { via: ["bloodkit.http", "tls"], caps: [.Fs] }
+        Grant { via: ["bloodkit.http", "tls.io"], caps: [.Fs, .Net] }
+    ]
+}

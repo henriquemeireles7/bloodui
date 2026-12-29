@@ -1,0 +1,317 @@
+namespace bloodui.site
+
+test "video_plates: aspect presets and zero/huge dimension clamping" {
+    let land = plate_canvas_for(.Landscape16x9, true)
+    assert land.width == 1920u64
+    assert land.height == 1080u64
+    assert land.safe_margin_px == 72u64
+    assert land.transparent_bg
+
+    let vert = plate_canvas_for(.Vertical9x16, false)
+    assert vert.width == 1080u64
+    assert vert.height == 1920u64
+    assert vert.safe_margin_px == 84u64
+    assert !vert.transparent_bg
+
+    let sq = plate_canvas_for(.Square1x1, true)
+    assert sq.width == 1080u64
+    assert sq.height == 1080u64
+    assert sq.safe_margin_px == 72u64
+
+    let bad_zero = PlateCanvas { width: 0u64, height: 0u64, safe_margin_px: 9999u64, transparent_bg: true }
+    let doc_zero = render_video_plate_document(bad_zero, "<div>ok</div>")
+    assert doc_zero.contains("width:1920px;height:1080px;overflow:hidden;")
+    assert doc_zero.contains("data-width=\"1920\" data-height=\"1080\" data-safe-margin=\"270\"")
+
+    let bad_margin = PlateCanvas { width: 800u64, height: 400u64, safe_margin_px: 300u64, transparent_bg: false }
+    let doc_margin = render_video_plate_document(bad_margin, "<div>ok</div>")
+    assert doc_margin.contains("width:800px;height:400px;overflow:hidden;")
+    assert doc_margin.contains("padding:100px;")
+    assert doc_margin.contains("data-safe-margin=\"100\"")
+}
+
+test "video_plates: PlateFrame clamping and plate_timecode_ms safety" {
+    assert clamp_progress_pct(std.f64.NAN) == 0.0
+    assert clamp_progress_pct(std.f64.INFINITY) == 0.0
+    assert clamp_progress_pct(-std.f64.INFINITY) == 0.0
+    assert clamp_progress_pct(-50.0) == 0.0
+    assert clamp_progress_pct(0.0) == 0.0
+    assert clamp_progress_pct(42.5) == 42.5
+    assert clamp_progress_pct(100.0) == 100.0
+    assert clamp_progress_pct(250.0) == 100.0
+
+    assert plate_timecode_ms(PlateFrame { frame: 0u64, fps: 30u64, progress_pct: 0.0 }) == 0u64
+    assert plate_timecode_ms(PlateFrame { frame: 45u64, fps: 30u64, progress_pct: 50.0 }) == 1500u64
+    assert plate_timecode_ms(PlateFrame { frame: 60u64, fps: 24u64, progress_pct: 100.0 }) == 2500u64
+    assert plate_timecode_ms(PlateFrame { frame: 120u64, fps: 0u64, progress_pct: 100.0 }) == 0u64
+    // Regression (cl-9484): huge frame counts saturate instead of trapping on overflow.
+    assert plate_timecode_ms(PlateFrame { frame: 18446744073709551615u64, fps: 1u64, progress_pct: 100.0 }) == 18446744073709551615u64
+    assert plate_timecode_ms(PlateFrame { frame: 18446744073709552u64, fps: 30u64, progress_pct: 100.0 }) == 614891469123651000u64
+}
+
+test "video_plates: transparent vs opaque background and zero animation/network policy" {
+    let trans_canvas = plate_canvas_for(.Landscape16x9, true)
+    let opaque_canvas = PlateCanvas {
+        width: 1080u64,
+        height: 1920u64,
+        safe_margin_px: 84u64,
+        transparent_bg: false,
+        preset: .Paper,
+        mode: .Light,
+    }
+    let pf = PlateFrame { frame: 30u64, fps: 30u64, progress_pct: 100.0 }
+    let html_trans = render_title_card_plate(trans_canvas, pf, TitleCardPlateProps {
+        eyebrow: "Release",
+        title: "Deterministic Plates",
+        subtitle: "Alpha-ready motion overlays",
+    })
+    let html_opaque = render_title_card_plate(opaque_canvas, pf, TitleCardPlateProps {
+        title: "Opaque Card",
+    })
+
+    assert html_trans.contains("<!DOCTYPE html>")
+    assert html_trans.contains("<html lang=\"en\" data-theme=\"dark\">")
+    assert html_trans.contains("background:transparent;")
+    assert html_trans.contains("animation:none!important;transition:none!important;")
+    assert html_trans.contains("--bui-accent:")
+    assert html_trans.contains("data-transparent=\"true\"")
+    assert !html_trans.contains("@keyframes")
+    assert !html_trans.contains("http://")
+    assert !html_trans.contains("https://")
+    assert !html_trans.contains("<script")
+
+    assert html_opaque.contains("<html lang=\"en\" data-theme=\"light\">")
+    assert html_opaque.contains("background:var(--bui-bg);")
+    assert html_opaque.contains("data-transparent=\"false\"")
+    assert !html_opaque.contains("@keyframes")
+    assert !html_opaque.contains("http://")
+    assert !html_opaque.contains("https://")
+}
+
+test "video_plates: byte-for-byte determinism across HTML plates and SVG overlay" {
+    let canvas = plate_canvas_for(.Landscape16x9, true)
+    let pf = PlateFrame { frame: 15u64, fps: 30u64, progress_pct: 50.0 }
+
+    let t1 = render_title_card_plate(canvas, pf, TitleCardPlateProps {
+        eyebrow: "Intro",
+        title: "Frame Pure",
+        subtitle: "Zero jitter",
+        metric_label: "FPS",
+        metric_value: .Some("60"),
+    })
+    let t2 = render_title_card_plate(canvas, pf, TitleCardPlateProps {
+        eyebrow: "Intro",
+        title: "Frame Pure",
+        subtitle: "Zero jitter",
+        metric_label: "FPS",
+        metric_value: .Some("60"),
+    })
+    assert t1 == t2
+    assert t1.contains("opacity:0.50;transform:translateY(12px);")
+    assert t1.contains("data-timecode-ms=\"500\"")
+
+    let lt1 = render_lower_third_plate(canvas, pf, LowerThirdPlateProps {
+        name: "Ana Costa",
+        role: "Systems Engineer",
+        accent_tag: "LIVE",
+    })
+    let lt2 = render_lower_third_plate(canvas, pf, LowerThirdPlateProps {
+        name: "Ana Costa",
+        role: "Systems Engineer",
+        accent_tag: "LIVE",
+    })
+    assert lt1 == lt2
+    assert lt1.contains("bui-plate-lower-third")
+    assert lt1.contains("bui-plate-accent-bar")
+    assert lt1.contains("translateX(-12px)")
+
+    let s1 = render_svg_plate_overlay(canvas, pf, "LIVE", "Broadcast Title", "Subhead copy")
+    let s2 = render_svg_plate_overlay(canvas, pf, "LIVE", "Broadcast Title", "Subhead copy")
+    assert s1 == s2
+}
+
+test "video_plates: unknown-never-zero on TitleCard and StatCallout" {
+    let canvas = plate_canvas_for(.Square1x1, true)
+    let pf_start = PlateFrame { frame: 0u64, fps: 30u64, progress_pct: -20.0 }
+    let pf_done = PlateFrame { frame: 90u64, fps: 30u64, progress_pct: 150.0 }
+
+    let title_none = render_title_card_plate(canvas, pf_done, TitleCardPlateProps {
+        title: "Latency Report",
+        metric_label: "P99",
+        metric_value: .None,
+    })
+    assert title_none.contains("<span class=\"bui-plate-metric-value\">—</span>")
+    assert !title_none.contains("<span class=\"bui-plate-metric-value\">0</span>")
+    assert title_none.contains("opacity:1;transform:translateY(0px);")
+
+    let title_empty = render_title_card_plate(canvas, pf_start, TitleCardPlateProps {
+        title: "Latency Report",
+        metric_label: "P99",
+        metric_value: .Some(""),
+    })
+    assert title_empty.contains("<span class=\"bui-plate-metric-value\">—</span>")
+    assert title_empty.contains("opacity:0;transform:translateY(24px);")
+
+    let stat_none = render_stat_callout_plate(canvas, pf_done, StatCalloutPlateProps {
+        label: "Conversion Rate",
+        value: .None,
+        delta: "unmeasured",
+        caption: "Awaiting live traffic",
+    })
+    assert stat_none.contains("<span class=\"bui-plate-stat-value\">—</span>")
+    assert !stat_none.contains("<span class=\"bui-plate-stat-value\">0</span>")
+    assert stat_none.contains("style=\"width:100%;\"")
+
+    let stat_custom = render_stat_callout_plate(canvas, PlateFrame { frame: 10u64, fps: 30u64, progress_pct: 37.5 }, StatCalloutPlateProps {
+        label: "Revenue",
+        value: .Some(""),
+        unknown_label: "TBD",
+    })
+    assert stat_custom.contains("<span class=\"bui-plate-stat-value\">TBD</span>")
+    assert stat_custom.contains("style=\"width:37.5%;\"")
+
+    let stat_nan = render_stat_callout_plate(canvas, PlateFrame { frame: 1u64, fps: 30u64, progress_pct: std.f64.NAN }, StatCalloutPlateProps {
+        label: "Active",
+        value: .Some("42"),
+    })
+    assert stat_nan.contains("<span class=\"bui-plate-stat-value\">42</span>")
+    assert stat_nan.contains("style=\"width:0%;\"")
+}
+
+test "video_plates: CodeCard line numbering and highlight line" {
+    let canvas = plate_canvas_for(.Landscape16x9, false)
+    let pf = PlateFrame { frame: 60u64, fps: 30u64, progress_pct: 100.0 }
+    let html = render_code_card_plate(canvas, pf, CodeCardPlateProps {
+        title: "main.blood",
+        lang: "blood",
+        code: "fn main() {\n    let x = 42\n    println(x)\n}",
+        highlight_line: 2u64,
+    })
+    assert html.contains("main.blood")
+    assert html.contains("<span class=\"bui-plate-code-lang\">blood</span>")
+    assert html.contains("data-line=\"1\"><span class=\"bui-plate-code-num\">1</span>")
+    assert html.contains("bui-plate-code-line--hl\" data-highlighted=\"true\" data-line=\"2\"><span class=\"bui-plate-code-num\">2</span>")
+    assert html.contains("data-line=\"3\"><span class=\"bui-plate-code-num\">3</span>")
+    assert html.contains("data-line=\"4\"><span class=\"bui-plate-code-num\">4</span>")
+    assert !html.contains("data-highlighted=\"true\" data-line=\"1\"")
+}
+
+test "video_plates: SVG overlay palette colors, transparent vs solid bg, and progress bar scaling" {
+    let trans_canvas = PlateCanvas {
+        width: 1920u64,
+        height: 1080u64,
+        safe_margin_px: 72u64,
+        transparent_bg: true,
+        preset: .Forest,
+        mode: .Dark,
+    }
+    let pal_dark = bloodui.themes.palette_for(bloodui.themes.preset_tokens(.Forest), .Dark)
+    let svg_trans = render_svg_plate_overlay(
+        trans_canvas,
+        PlateFrame { frame: 30u64, fps: 30u64, progress_pct: 50.0 },
+        "CHAPTER 1",
+        "Pure Blood SVG",
+        "Zero headless browser needed"
+    )
+    assert svg_trans.contains("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1920\" height=\"1080\" viewBox=\"0 0 1920 1080\"")
+    assert !svg_trans.contains("data-plate-bg=\"solid\"")
+    assert svg_trans.contains(pal_dark.surface)
+    assert svg_trans.contains(pal_dark.text)
+    assert svg_trans.contains(pal_dark.accent)
+    assert svg_trans.contains("data-accent-bar=\"true\"")
+    assert svg_trans.contains("opacity=\"0.50\"")
+    assert !svg_trans.contains("@keyframes")
+    assert !svg_trans.contains("<script")
+
+    let solid_canvas = PlateCanvas {
+        width: 1080u64,
+        height: 1920u64,
+        safe_margin_px: 84u64,
+        transparent_bg: false,
+        preset: .Paper,
+        mode: .Light,
+    }
+    let pal_light = bloodui.themes.palette_for(bloodui.themes.preset_tokens(.Paper), .Light)
+    let svg_solid = render_svg_plate_overlay(
+        solid_canvas,
+        PlateFrame { frame: 0u64, fps: 60u64, progress_pct: 0.0 },
+        "",
+        "Vertical Plate",
+        ""
+    )
+    assert svg_solid.contains("viewBox=\"0 0 1080 1920\"")
+    assert svg_solid.contains("data-plate-bg=\"solid\"")
+    assert svg_solid.contains(pal_light.bg)
+    assert svg_solid.contains("width=\"0\" height=\"6\" rx=\"3\" fill=\"")
+    assert svg_solid.contains("opacity=\"0\"")
+}
+
+test "video_plates: XSS payloads safely escaped in all HTML plates and SVG overlay" {
+    let canvas = plate_canvas_for(.Landscape16x9, true)
+    let pf = PlateFrame { frame: 10u64, fps: 30u64, progress_pct: 100.0 }
+    let xss = "<script>alert(1)</script>\" onload=\"evil()"
+    let svg_xss = "</svg><script>alert(2)</script>&\"'test"
+
+    let t = render_title_card_plate(canvas, pf, TitleCardPlateProps {
+        eyebrow: xss.clone(),
+        title: xss.clone(),
+        subtitle: xss.clone(),
+        metric_label: xss.clone(),
+        metric_value: .Some(xss.clone()),
+    })
+    assert !t.contains("<script>")
+    assert !t.contains("\" onload=\"")
+    assert t.contains("&lt;script&gt;alert(1)&lt;/script&gt;&quot; onload=&quot;evil()")
+
+    let lt = render_lower_third_plate(canvas, pf, LowerThirdPlateProps {
+        name: xss.clone(),
+        role: xss.clone(),
+        accent_tag: xss.clone(),
+    })
+    assert !lt.contains("<script>")
+    assert lt.contains("&lt;script&gt;")
+
+    let sc = render_stat_callout_plate(canvas, pf, StatCalloutPlateProps {
+        label: xss.clone(),
+        value: .None,
+        delta: xss.clone(),
+        caption: xss.clone(),
+        unknown_label: xss.clone(),
+    })
+    assert !sc.contains("<script>")
+    assert sc.contains("&lt;script&gt;")
+
+    let cc = render_code_card_plate(canvas, pf, CodeCardPlateProps {
+        title: xss.clone(),
+        lang: xss.clone(),
+        code: xss.clone(),
+        highlight_line: 1u64,
+    })
+    assert !cc.contains("<script>")
+    assert cc.contains("&lt;script&gt;")
+
+    let svg = render_svg_plate_overlay(canvas, pf, svg_xss, svg_xss, svg_xss)
+    assert !svg.contains("<script>")
+    assert !svg.contains("</svg><script>")
+    assert svg.contains("&lt;/svg&gt;&lt;script&gt;alert(2)&lt;/script&gt;&amp;&quot;&#39;test")
+}
+
+test "ten-rounds hardening: video_plates clamps extreme dimensions and strips XML 1.0 control bytes in SVG" {
+    let tiny = PlateCanvas { width: 10u64, height: 10u64, safe_margin_px: 500u64, transparent_bg: true }
+    let huge = PlateCanvas { width: 9999999u64, height: 9999999u64, safe_margin_px: 100u64, transparent_bg: false }
+    let pf = PlateFrame { frame: 1u64, fps: 30u64, progress_pct: 50.0 }
+
+    let svg_tiny = render_svg_plate_overlay(tiny, pf, "B", "T", "S")
+    assert svg_tiny.contains("width=\"64\" height=\"64\"")
+    let svg_huge = render_svg_plate_overlay(huge, pf, "B", "T", "S")
+    assert svg_huge.contains("width=\"7680\" height=\"4320\"")
+
+    let ctrl = std.bytes.Bytes.with_capacity(12u64)
+    ctrl.push_str("Hi")
+    ctrl.push_byte(7u8)
+    ctrl.push_byte(127u8)
+    ctrl.push_str("OK")
+    let dirty = try { std.bytes.Bytes.into_str(move ctrl)? } catch { _ => "" }
+    let clean_svg = render_svg_plate_overlay(plate_canvas_for(.Landscape16x9, true), pf, dirty, "Clean", "")
+    assert clean_svg.contains(">HiOK</text>")
+}

@@ -1,0 +1,134 @@
+namespace bloodui.cli
+
+priv const PREVIEW_DEFAULT_MAX_CONNS: u64 = 128u64
+priv const PREVIEW_DEFAULT_MAX_HEADER_BYTES: u64 = 16_384u64
+priv const PREVIEW_DEFAULT_MAX_BODY_BYTES: u64 = 16_384u64
+priv const PREVIEW_DEFAULT_MAX_PENDING_WRITE_BYTES: u64 = 4_194_304u64
+priv const PREVIEW_READ_TIMEOUT_MS: i64 = 5_000i64
+priv const PREVIEW_IDLE_TIMEOUT_MS: i64 = 5_000i64
+priv const PREVIEW_WRITE_TIMEOUT_MS: i64 = 5_000i64
+
+/// Configuration knobs for the `bloodkit.http` loopback preview server.
+@derive(Eq, Show)
+pub struct PreviewServerConfig {
+    pub max_requests: u64 = 0u64
+    pub read_timeout_ms: i64 = PREVIEW_READ_TIMEOUT_MS
+    pub idle_timeout_ms: i64 = PREVIEW_IDLE_TIMEOUT_MS
+    pub write_timeout_ms: i64 = PREVIEW_WRITE_TIMEOUT_MS
+    pub max_conns: u64 = PREVIEW_DEFAULT_MAX_CONNS
+    pub max_header_bytes: u64 = PREVIEW_DEFAULT_MAX_HEADER_BYTES
+    pub max_body_bytes: u64 = PREVIEW_DEFAULT_MAX_BODY_BYTES
+    pub max_pending_write_bytes: u64 = PREVIEW_DEFAULT_MAX_PENDING_WRITE_BYTES
+}
+
+@inline
+priv fn kit_html_response(body: str) -> bloodkit.http.HttpResponse {
+    bloodkit.http.HttpResponse {
+        status: 200u16,
+        status_text: "OK",
+        content_type: "text/html; charset=utf-8",
+        body: body.clone(),
+        use_sandbox_csp: true,
+    }
+}
+
+@inline
+priv fn kit_text_response(move content_type: str, body: str) -> bloodkit.http.HttpResponse {
+    bloodkit.http.HttpResponse {
+        status: 200u16,
+        status_text: "OK",
+        content_type: move content_type,
+        body: body.clone(),
+        use_sandbox_csp: false,
+    }
+}
+
+@inline
+priv fn kit_not_found_response() -> bloodkit.http.HttpResponse {
+    bloodkit.http.HttpResponse {
+        status: 404u16,
+        status_text: "Not Found",
+        content_type: "text/plain; charset=utf-8",
+        body: "404 Not Found\n",
+        use_sandbox_csp: false,
+    }
+}
+
+@inline
+priv fn route_html_pair(path: str, n: u64, short_p: str, long_p: str, body: str) -> bloodkit.http.HttpResponse {
+    if (n == short_p.len() && path == short_p) || (n == long_p.len() && path == long_p) {
+        return kit_html_response(body)
+    }
+    kit_not_found_response()
+}
+
+@inline
+priv fn route_c_path(site: PreviewSite, path: str, n: u64) -> bloodkit.http.HttpResponse {
+    if (n == 11u64 && path == "/components") || (n == 16u64 && path == "/components.html") {
+        return kit_html_response(site.components_html)
+    }
+    if (n == 10u64 && path == "/changelog") || (n == 15u64 && path == "/changelog.html") {
+        return kit_html_response(site.changelog_html)
+    }
+    kit_not_found_response()
+}
+
+/// Routes a preview path directly from `site` into a `bloodkit.http.HttpResponse` via O(1) first-byte+length dispatch.
+/// HTML pages carry inline scripts and inline WASM, so they use the kit sandbox CSP (no `script-src`);
+/// the kit's default CSP (`script-src 'self'`) would block them. `X-Content-Type-Options: nosniff`
+/// is always emitted by the kit security header block.
+pub fn route_kit_request(site: PreviewSite, path: str) -> bloodkit.http.HttpResponse {
+    let raw: [u8] = path
+    let n = raw.len()
+    if n == 0u64 || raw[0u64] != 47u8 {
+        return kit_not_found_response()
+    }
+    if n == 1u64 {
+        return kit_html_response(site.index_html)
+    }
+    match raw[1u64] {
+        105u8 => if n == 11u64 && path == "/index.html" { kit_html_response(site.index_html) } else { kit_not_found_response() }
+        99u8 => route_c_path(site, path, n)
+        100u8 => route_html_pair(path, n, "/docs", "/docs.html", site.docs_html)
+        112u8 => route_html_pair(path, n, "/playground", "/playground.html", site.playground_html)
+        115u8 => if n == 12u64 && path == "/sitemap.xml" { kit_text_response(move "application/xml; charset=utf-8", site.sitemap_xml) } else { kit_not_found_response() }
+        114u8 => if n == 11u64 && path == "/robots.txt" { kit_text_response(move "text/plain; charset=utf-8", site.robots_txt) } else { kit_not_found_response() }
+        108u8 => if n == 9u64 && path == "/llms.txt" { kit_text_response(move "text/plain; charset=utf-8", site.llms_txt) } else { kit_not_found_response() }
+        _ => kit_not_found_response()
+    }
+}
+
+/// `bloodkit.http.ServerConfig` bound to 127.0.0.1 mapped from `PreviewServerConfig`.
+pub fn preview_kit_server_config(cfg: PreviewServerConfig, port: u16) -> bloodkit.http.ServerConfig {
+    bloodkit.http.ServerConfig {
+        bind_host: "127.0.0.1",
+        port: port,
+        max_header_bytes: cfg.max_header_bytes,
+        max_body_bytes: cfg.max_body_bytes,
+        read_timeout_ms: cfg.read_timeout_ms,
+        idle_timeout_ms: cfg.idle_timeout_ms,
+        write_timeout_ms: cfg.write_timeout_ms,
+        max_connections: cfg.max_conns,
+        max_write_buf_bytes: cfg.max_pending_write_bytes,
+    }
+}
+
+/// Serves preview routes on an already-bound loopback `listener` via `bloodkit.http.serve_loop_with_stats`.
+pub fn serve_preview_kit_with_stats(
+    listener: std.os.Fd,
+    site: PreviewSite,
+    cfg: PreviewServerConfig,
+) -> bloodkit.http.ServeStats needs { std.sys.Net, std.sys.Clock, std.sys.Poll } {
+    let port = try { std.sys.Net.local_port(listener)? } catch { std.sys.IoError { .. } => 0u16 }
+    let kcfg = preview_kit_server_config(cfg, port)
+    bloodkit.http.serve_loop_with_stats(listener, kcfg, cfg.max_requests, |req| { route_kit_request(site, req.path) })
+}
+
+/// Serves preview routes on an already-bound loopback `listener` via `bloodkit.http`; returns requests served.
+pub fn serve_preview_kit(
+    listener: std.os.Fd,
+    site: PreviewSite,
+    cfg: PreviewServerConfig,
+) -> u64 needs { std.sys.Net, std.sys.Clock, std.sys.Poll } {
+    serve_preview_kit_with_stats(listener, site, cfg).served
+}

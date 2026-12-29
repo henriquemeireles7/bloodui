@@ -1,0 +1,366 @@
+namespace bloodui.core
+
+/// Preferred anchor placement for a floating popover relative to its trigger.
+@derive(Copy, Eq, Show)
+pub enum PopoverPlacement {
+    BottomStart,
+    BottomCenter,
+    BottomEnd,
+    TopStart,
+    TopCenter,
+    TopEnd,
+    RightStart,
+    RightCenter,
+    LeftStart,
+    LeftCenter,
+}
+
+/// Axis-aligned bounding rectangle in viewport pixel coordinates.
+@derive(Copy, Show)
+pub struct Rect {
+    pub x: f64
+    pub y: f64
+    pub width: f64
+    pub height: f64
+}
+
+/// Viewport dimensions and minimum edge padding used for popover collision handling.
+@derive(Copy, Show)
+pub struct Viewport {
+    pub width: f64
+    pub height: f64
+    pub padding: f64 = 8.0
+}
+
+/// Computed deterministic popover position, resolved placement, and viewport size bounds.
+@derive(Copy, Show)
+pub struct PopoverPosition {
+    pub x: f64
+    pub y: f64
+    pub placement: PopoverPlacement
+    pub flipped: bool
+    pub clamped: bool
+    pub max_width: f64
+    pub max_height: f64
+}
+
+/// Configuration properties for `render_popover`.
+@derive(Eq, Show)
+pub struct PopoverProps {
+    pub id: str
+    pub trigger_label: str
+    pub title: str = ""
+    pub body_html: str
+    pub open: bool = false
+    pub placement: PopoverPlacement = .BottomStart
+    pub offset_px: u64 = 8u64
+    pub close_label: str = "Close"
+}
+
+priv fn bottom_placement_attr(p: PopoverPlacement) -> str {
+    match p {
+        .BottomStart => "bottom-start"
+        .BottomCenter => "bottom-center"
+        _ => "bottom-end"
+    }
+}
+
+priv fn top_placement_attr(p: PopoverPlacement) -> str {
+    match p {
+        .TopStart => "top-start"
+        .TopCenter => "top-center"
+        _ => "top-end"
+    }
+}
+
+priv fn side_placement_attr(p: PopoverPlacement) -> str {
+    match p {
+        .RightStart => "right-start"
+        .RightCenter => "right-center"
+        .LeftStart => "left-start"
+        _ => "left-center"
+    }
+}
+
+/// Converts a `PopoverPlacement` variant to its lowercase hyphenated `data-placement` value.
+pub fn placement_attr(p: PopoverPlacement) -> str {
+    match p {
+        .BottomStart | .BottomCenter | .BottomEnd => bottom_placement_attr(p)
+        .TopStart | .TopCenter | .TopEnd => top_placement_attr(p)
+        _ => side_placement_attr(p)
+    }
+}
+
+priv fn flip_vertical(p: PopoverPlacement) -> PopoverPlacement {
+    match p {
+        .BottomStart => .TopStart
+        .BottomCenter => .TopCenter
+        .BottomEnd => .TopEnd
+        .TopStart => .BottomStart
+        .TopCenter => .BottomCenter
+        _ => .BottomEnd
+    }
+}
+
+priv fn flip_horizontal(p: PopoverPlacement) -> PopoverPlacement {
+    match p {
+        .RightStart => .LeftStart
+        .RightCenter => .LeftCenter
+        .LeftStart => .RightStart
+        _ => .RightCenter
+    }
+}
+
+/// Flips a `PopoverPlacement` across its primary axis (`Bottom* <-> Top*`, `Right* <-> Left*`).
+pub fn flip_placement(p: PopoverPlacement) -> PopoverPlacement {
+    match p {
+        .RightStart | .RightCenter | .LeftStart | .LeftCenter => flip_horizontal(p)
+        _ => flip_vertical(p)
+    }
+}
+
+priv fn finite_or(v: f64, fallback: f64) -> f64 {
+    if std.f64.is_finite(v) { v } else { fallback }
+}
+
+priv fn non_neg(v: f64) -> f64 {
+    let f = finite_or(v, 0.0)
+    if f < 0.0 { 0.0 } else { f }
+}
+
+priv fn min_f64(a: f64, b: f64) -> f64 {
+    if a < b { a } else { b }
+}
+
+priv fn max_f64(a: f64, b: f64) -> f64 {
+    if a > b { a } else { b }
+}
+
+priv fn clamp_f64(v: f64, lo: f64, hi: f64) -> f64 {
+    if v < lo {
+        lo
+    } else if v > hi {
+        hi
+    } else if std.f64.is_finite(v) {
+        v
+    } else {
+        lo
+    }
+}
+
+priv fn usable_span(total: f64, pad: f64) -> f64 {
+    if total > pad && (total - pad) > pad {
+        (total - pad) - pad
+    } else {
+        0.0
+    }
+}
+
+priv fn sanitize_rect(r: Rect) -> Rect {
+    Rect {
+        x: finite_or(r.x, 0.0),
+        y: finite_or(r.y, 0.0),
+        width: non_neg(r.width),
+        height: non_neg(r.height),
+    }
+}
+
+priv fn align_horizontal(anchor: Rect, eff_w: f64, p: PopoverPlacement) -> f64 {
+    match p {
+        .BottomStart | .TopStart => anchor.x
+        .BottomCenter | .TopCenter => anchor.x + (anchor.width - eff_w) * 0.5
+        _ => anchor.x + anchor.width - eff_w
+    }
+}
+
+priv fn align_vertical(anchor: Rect, eff_h: f64, p: PopoverPlacement) -> f64 {
+    match p {
+        .RightStart | .LeftStart => anchor.y
+        _ => anchor.y + (anchor.height - eff_h) * 0.5
+    }
+}
+
+priv fn raw_coords(anchor: Rect, eff_w: f64, eff_h: f64, p: PopoverPlacement, off: f64) -> (f64, f64) {
+    match p {
+        .BottomStart | .BottomCenter | .BottomEnd => {
+            (align_horizontal(anchor, eff_w, p), anchor.y + anchor.height + off)
+        }
+        .TopStart | .TopCenter | .TopEnd => {
+            (align_horizontal(anchor, eff_w, p), anchor.y - off - eff_h)
+        }
+        .RightStart | .RightCenter => {
+            (anchor.x + anchor.width + off, align_vertical(anchor, eff_h, p))
+        }
+        .LeftStart | .LeftCenter => {
+            (anchor.x - off - eff_w, align_vertical(anchor, eff_h, p))
+        }
+    }
+}
+
+priv fn primary_overflow(
+    p: PopoverPlacement,
+    x: f64,
+    y: f64,
+    eff_w: f64,
+    eff_h: f64,
+    vw: f64,
+    vh: f64,
+    pad: f64,
+) -> f64 {
+    let raw = match p {
+        .BottomStart | .BottomCenter | .BottomEnd => (y + eff_h) - (vh - pad)
+        .TopStart | .TopCenter | .TopEnd => pad - y
+        .RightStart | .RightCenter => (x + eff_w) - (vw - pad)
+        .LeftStart | .LeftCenter => pad - x
+    }
+    if raw > 0.0 { raw } else { 0.0 }
+}
+
+priv fn resolve_placement(
+    anchor: Rect,
+    eff_w: f64,
+    eff_h: f64,
+    vw: f64,
+    vh: f64,
+    pad: f64,
+    preferred: PopoverPlacement,
+    off: f64,
+) -> (PopoverPlacement, f64, f64, bool) {
+    let pref_xy = raw_coords(anchor, eff_w, eff_h, preferred, off)
+    let pref_ov = primary_overflow(preferred, pref_xy.0, pref_xy.1, eff_w, eff_h, vw, vh, pad)
+    if pref_ov <= 0.0 {
+        return (preferred, pref_xy.0, pref_xy.1, false)
+    }
+    let alt = flip_placement(preferred)
+    let alt_xy = raw_coords(anchor, eff_w, eff_h, alt, off)
+    let alt_ov = primary_overflow(alt, alt_xy.0, alt_xy.1, eff_w, eff_h, vw, vh, pad)
+    if alt_ov <= 0.0 || alt_ov < pref_ov {
+        (alt, alt_xy.0, alt_xy.1, true)
+    } else {
+        (preferred, pref_xy.0, pref_xy.1, false)
+    }
+}
+
+/// Computes a deterministic, viewport-clamped popover position with automatic primary-axis flipping.
+pub fn compute_popover_position(
+    anchor: Rect,
+    popover_w: f64,
+    popover_h: f64,
+    viewport: Viewport,
+    preferred: PopoverPlacement,
+    offset: f64,
+) -> PopoverPosition {
+    let anc = sanitize_rect(anchor)
+    let pw = non_neg(popover_w)
+    let ph = non_neg(popover_h)
+    let vw = non_neg(viewport.width)
+    let vh = non_neg(viewport.height)
+    let raw_pad = non_neg(viewport.padding)
+    let pad_x = min_f64(raw_pad, vw * 0.5)
+    let pad_y = min_f64(raw_pad, vh * 0.5)
+    let pad = min_f64(pad_x, pad_y)
+    let off = non_neg(offset)
+
+    let max_w = usable_span(vw, pad_x)
+    let max_h = usable_span(vh, pad_y)
+    let eff_w = min_f64(pw, max_w)
+    let eff_h = min_f64(ph, max_h)
+
+    let chosen = resolve_placement(anc, eff_w, eff_h, vw, vh, pad, preferred, off)
+    let placement = chosen.0
+    let raw_x = chosen.1
+    let raw_y = chosen.2
+    let flipped = chosen.3
+
+    let max_x = pad_x + max_f64(0.0, max_w - eff_w)
+    let max_y = pad_y + max_f64(0.0, max_h - eff_h)
+    let x = clamp_f64(raw_x, pad_x, max_x)
+    let y = clamp_f64(raw_y, pad_y, max_y)
+    let clamped = (x != raw_x) || (y != raw_y) || (pw > max_w) || (ph > max_h)
+
+    PopoverPosition {
+        x: x,
+        y: y,
+        placement: placement,
+        flipped: flipped,
+        clamped: clamped,
+        max_width: max_w,
+        max_height: max_h,
+    }
+}
+
+priv fn push_popover_trigger(mut out: std.bytes.Bytes, sid: str, label: str, open: bool) {
+    out.push_str("<button type=\"button\" class=\"bui-btn bui-btn--secondary bui-popover-trigger\" id=\"")
+    out.push_str(sid)
+    out.push_str("-trigger\" aria-haspopup=\"dialog\" aria-expanded=\"")
+    out.push_str(if open { "true" } else { "false" })
+    out.push_str("\" aria-controls=\"")
+    out.push_str(sid)
+    out.push_str("-panel\" data-bui-popover-trigger>")
+    push_escaped_html(mut out, label)
+    out.push_str("</button>")
+}
+
+priv fn push_popover_panel_open(
+    mut out: std.bytes.Bytes,
+    sid: str,
+    props: PopoverProps,
+    pattr: str,
+) {
+    out.push_str("<div id=\"")
+    out.push_str(sid)
+    out.push_str("-panel\" class=\"bui-popover-panel\" role=\"dialog\" aria-modal=\"false\"")
+    if !props.title.is_empty() {
+        out.push_str(" aria-labelledby=\"")
+        out.push_str(sid)
+        out.push_str("-title\"")
+    } else {
+        let lbl = if props.trigger_label.is_empty() { "Popover" } else { props.trigger_label }
+        out.push_str(" aria-label=\"")
+        push_escaped_attr(mut out, lbl)
+        out.push_str("\"")
+    }
+    out.push_str(" data-bui-popover-panel data-placement=\"")
+    out.push_str(pattr)
+    out.push_str("\"")
+    if !props.open {
+        out.push_str(" hidden")
+    }
+    out.push_str(">")
+}
+
+/// Renders an accessible anchored popover trigger and non-modal dialog panel.
+pub fn render_popover(props: PopoverProps) -> str {
+    let sid = sanitize_id(props.id)
+    let pattr = placement_attr(props.placement)
+    let close_lbl = if props.close_label.is_empty() { "Close" } else { props.close_label }
+    let cap = 384u64 + props.trigger_label.len() + props.title.len() + props.body_html.len() + close_lbl.len()
+    let out = std.bytes.Bytes.with_capacity(cap)
+
+    out.push_str("<div class=\"bui-popover\" data-bui-popover data-placement=\"")
+    out.push_str(pattr)
+    out.push_str("\" data-offset=\"")
+    out.push_u64(props.offset_px)
+    out.push_str("\">")
+
+    push_popover_trigger(mut out, sid, props.trigger_label, props.open)
+    push_popover_panel_open(mut out, sid, props, pattr)
+
+    if !props.title.is_empty() {
+        out.push_str("<div class=\"bui-popover-header\"><h3 id=\"")
+        out.push_str(sid)
+        out.push_str("-title\" class=\"bui-popover-title\">")
+        push_escaped_html(mut out, props.title)
+        out.push_str("</h3></div>")
+    }
+
+    out.push_str("<div class=\"bui-popover-body\">")
+    out.push_str(props.body_html)
+    out.push_str("</div><button type=\"button\" class=\"bui-btn bui-btn--ghost bui-popover-close\" data-bui-popover-close aria-label=\"")
+    push_escaped_attr(mut out, close_lbl)
+    out.push_str("\">")
+    push_escaped_html(mut out, close_lbl)
+    out.push_str("</button></div></div>")
+
+    bytes_to_str(move out)
+}

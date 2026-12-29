@@ -1,0 +1,11 @@
+Package {
+    name: "bloodui.registry_parity"
+    version: "0.1.0"
+    caps: []
+    test_caps: []
+    test_deps: [
+        Dep { name: "bloodui.core", caps: [] }
+        Dep { name: "bloodui.themes", caps: [] }
+        Dep { name: "bloodui.site", caps: [] }
+    ]
+}

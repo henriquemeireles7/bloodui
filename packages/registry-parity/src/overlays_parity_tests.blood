@@ -1,0 +1,127 @@
+namespace bloodui.registry_parity
+
+// registry/components/{dialog,tabs,accordion,menu,toast,data-table,plan-picker,
+// approval-panel}.blood vs packages/core/src/{overlays,commerce}.blood.
+
+priv fn check_dialog_menu(s: str, id: str, m: u64) {
+    let open = m % 2u64 == 1u64
+    let sheet = m >= 2u64
+    let slot = "<p>trusted body</p>"
+    let reg = render_dialog(DialogProps { id: id.clone(), title: s.clone(), body_html: slot.clone(), open: open, mobile_sheet: sheet, close_label: s.clone() })
+    let lib = bloodui.core.render_dialog(bloodui.core.DialogProps { id: id.clone(), title: s.clone(), body_html: slot.clone(), open: open, mobile_sheet: sheet, close_label: s.clone() })
+    assert_same_safe(reg, lib)
+    let reg_m = render_menu(MenuProps {
+        id: id.clone(), trigger_label: s.clone(), open: open,
+        items: [
+            MenuItem { id: s.clone(), label: s.clone(), danger: sheet },
+            MenuItem { separator: true },
+            MenuItem { id: "x", label: s.clone(), disabled: true },
+        ],
+    })
+    let lib_m = bloodui.core.render_menu(bloodui.core.MenuProps {
+        id: id.clone(), trigger_label: s.clone(), open: open,
+        items: [
+            bloodui.core.MenuItem { id: s.clone(), label: s.clone(), danger: sheet },
+            bloodui.core.MenuItem { separator: true },
+            bloodui.core.MenuItem { id: "x", label: s.clone(), disabled: true },
+        ],
+    })
+    assert_same_safe(reg_m, lib_m)
+}
+
+priv fn check_tabs_accordion(s: str, id: str, m: u64) {
+    let active = if m == 0u64 { s.clone() } else if m == 1u64 { "b" } else { "" }
+    let reg = render_tabs(TabsProps {
+        id: id.clone(), label: s.clone(), active_id: active.clone(),
+        tabs: [
+            TabItem { id: s.clone(), label: s.clone(), panel_html: "<p>a</p>" },
+            TabItem { id: "b", label: s.clone(), panel_html: "<p>b</p>", disabled: m == 3u64 },
+        ],
+    })
+    let lib = bloodui.core.render_tabs(bloodui.core.TabsProps {
+        id: id.clone(), label: s.clone(), active_id: active.clone(),
+        tabs: [
+            bloodui.core.TabItem { id: s.clone(), label: s.clone(), panel_html: "<p>a</p>" },
+            bloodui.core.TabItem { id: "b", label: s.clone(), panel_html: "<p>b</p>", disabled: m == 3u64 },
+        ],
+    })
+    assert_same_safe(reg, lib)
+    let ids: Vec<str> = [s.clone(), "b", "c"]
+    let keys: Vec<str> = ["ArrowRight", "ArrowLeft", "Home", "End", "Enter", s.clone()]
+    for k in keys {
+        assert tab_after_key(ids, active, k) == bloodui.core.tab_after_key(ids, active, k)
+    }
+    let reg_a = render_accordion(id, [
+        AccordionItem { id: s.clone(), title: s.clone(), body_html: "<p>a</p>", open: m == 1u64 },
+        AccordionItem { id: "", title: s.clone(), body_html: "" },
+    ])
+    let lib_a = bloodui.core.render_accordion(id, [
+        bloodui.core.AccordionItem { id: s.clone(), title: s.clone(), body_html: "<p>a</p>", open: m == 1u64 },
+        bloodui.core.AccordionItem { id: "", title: s.clone(), body_html: "" },
+    ])
+    assert_same_safe(reg_a, lib_a)
+}
+
+priv fn check_toasts(s: str, id: str) {
+    let reg: Vec<ToastItem> = []
+    let lib: Vec<bloodui.core.ToastItem> = []
+    let i: u64 = 0u64
+    while i < 5u64 {
+        let tid = if i == 2u64 { id.clone() } else { "t${i}" }
+        reg = add_toast(reg, ToastItem { id: tid.clone(), message: s.clone(), tone: if i % 2u64 == 0u64 { .Danger } else { .Success } })
+        lib = bloodui.core.add_toast(lib, bloodui.core.ToastItem { id: tid.clone(), message: s.clone(), tone: if i % 2u64 == 0u64 { .Danger } else { .Success } })
+        assert reg.len() == lib.len()
+        assert_same_safe(render_toast_region(reg), bloodui.core.render_toast_region(lib))
+        i = i + 1u64
+    }
+    assert MAX_TOASTS == bloodui.core.MAX_TOASTS
+}
+
+priv fn check_commerce(s: str, id: str, m: u64) {
+    let reg_t = render_data_table(DataTableProps {
+        caption: s.clone(), empty_message: s.clone(),
+        columns: [TableColumn { key: s.clone(), label: s.clone(), sort: .Asc }, TableColumn { key: "n", label: "N", sort: .Desc, numeric: true }, TableColumn { key: "z", label: s.clone() }],
+        rows: if m == 0u64 { [] } else { [TableRow { id: id.clone(), cells: [s.clone(), "1"] }, TableRow { cells: [s.clone(), s.clone(), s.clone(), s.clone()] }] },
+    })
+    let lib_t = bloodui.core.render_data_table(bloodui.core.DataTableProps {
+        caption: s.clone(), empty_message: s.clone(),
+        columns: [bloodui.core.TableColumn { key: s.clone(), label: s.clone(), sort: .Asc }, bloodui.core.TableColumn { key: "n", label: "N", sort: .Desc, numeric: true }, bloodui.core.TableColumn { key: "z", label: s.clone() }],
+        rows: if m == 0u64 { [] } else { [bloodui.core.TableRow { id: id.clone(), cells: [s.clone(), "1"] }, bloodui.core.TableRow { cells: [s.clone(), s.clone(), s.clone(), s.clone()] }] },
+    })
+    assert_same_safe(reg_t, lib_t)
+    let reg_p = render_plan_picker(PlanPickerProps {
+        id: id.clone(), name: s.clone(), legend: s.clone(), terms: s.clone(), test_mode: m % 2u64 == 0u64,
+        plans: [PlanOption { id: s.clone(), name: s.clone(), total: s.clone(), equivalent: s.clone(), badge: s.clone(), selected: m == 1u64 }, PlanOption { id: "b", name: "B", total: "$1" }],
+    })
+    let lib_p = bloodui.core.render_plan_picker(bloodui.core.PlanPickerProps {
+        id: id.clone(), name: s.clone(), legend: s.clone(), terms: s.clone(), test_mode: m % 2u64 == 0u64,
+        plans: [bloodui.core.PlanOption { id: s.clone(), name: s.clone(), total: s.clone(), equivalent: s.clone(), badge: s.clone(), selected: m == 1u64 }, bloodui.core.PlanOption { id: "b", name: "B", total: "$1" }],
+    })
+    assert_same_safe(reg_p, lib_p)
+    let busy = if m == 1u64 { "approve" } else if m == 2u64 { "reject" } else { s.clone() }
+    let reg_a = render_approval_panel(ApprovalPanelProps {
+        id: id.clone(), title: s.clone(), summary: s.clone(), error: s.clone(), approve_label: s.clone(), reject_label: s.clone(), busy_action: busy.clone(),
+        status: if m == 0u64 { .Waiting } else if m == 1u64 { .Approved } else if m == 2u64 { .Rejected } else { .Waiting },
+        details: [KeyVal { label: s.clone(), value: s.clone() }, KeyVal { label: "k", value: "" }],
+    })
+    let lib_a = bloodui.core.render_approval_panel(bloodui.core.ApprovalPanelProps {
+        id: id.clone(), title: s.clone(), summary: s.clone(), error: s.clone(), approve_label: s.clone(), reject_label: s.clone(), busy_action: busy.clone(),
+        status: if m == 0u64 { .Waiting } else if m == 1u64 { .Approved } else if m == 2u64 { .Rejected } else { .Waiting },
+        details: [bloodui.core.KeyVal { label: s.clone(), value: s.clone() }, bloodui.core.KeyVal { label: "k", value: "" }],
+    })
+    assert_same_safe(reg_a, lib_a)
+}
+
+test "dialog, menu, tabs, accordion, toast, data table, plan picker and approval panel are byte-identical" {
+    for pair in hostile_text_id_pairs() {
+        let (s, id) = pair
+        let m: u64 = 0u64
+        while m < 4u64 {
+            check_dialog_menu(s, id, m)
+            check_tabs_accordion(s, id, m)
+            check_commerce(s, id, m)
+            m = m + 1u64
+        }
+        check_toasts(s, id)
+    }
+}

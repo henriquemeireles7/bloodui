@@ -1,0 +1,83 @@
+namespace bloodui.registry_parity
+
+// registry/components/{button,badge,card,avatar,alert,empty-state}.blood vs
+// packages/core/src/controls.blood: byte-identical HTML for the same props.
+
+priv fn assert_same_safe(reg: str, lib: str) {
+    assert reg == lib
+    assert_html_safe(reg)
+}
+
+priv fn check_button(s: str, id: str, m: u64) {
+    let reg = render_button(ButtonProps {
+        id: id.clone(), label: s.clone(), variant: .Danger, button_type: .Submit, disabled: m % 2u64 == 1u64,
+        busy: m >= 2u64, busy_lock: m == 1u64, disabled_reason: s.clone(), aria_label: s.clone(), name: s.clone(), value: s.clone(),
+    })
+    let lib = bloodui.core.render_button(bloodui.core.ButtonProps {
+        id: id.clone(), label: s.clone(), variant: .Danger, button_type: .Submit, disabled: m % 2u64 == 1u64,
+        busy: m >= 2u64, busy_lock: m == 1u64, disabled_reason: s.clone(), aria_label: s.clone(), name: s.clone(), value: s.clone(),
+    })
+    assert_same_safe(reg, lib)
+    let reg2 = render_button(ButtonProps { label: s.clone(), variant: .Ghost, button_type: .Reset })
+    let lib2 = bloodui.core.render_button(bloodui.core.ButtonProps { label: s.clone(), variant: .Ghost, button_type: .Reset })
+    assert_same_safe(reg2, lib2)
+}
+
+priv fn check_badge_card_alert(s: str) {
+    assert_same_safe(render_badge(s, .Warning), bloodui.core.render_badge(s, .Warning))
+    assert_same_safe(render_badge(s, .Neutral), bloodui.core.render_badge(s, .Neutral))
+    let slot = "<p>trusted slot</p>"
+    assert_same_safe(render_card(.Article, .Danger, s, slot), bloodui.core.render_card(.Article, .Danger, s, slot))
+    assert_same_safe(render_card(.Section, .Accent, s, ""), bloodui.core.render_card(.Section, .Accent, s, ""))
+    assert_same_safe(render_card(.Div, .Success, "", slot), bloodui.core.render_card(.Div, .Success, "", slot))
+    assert_same_safe(render_alert(.Info, s, s), bloodui.core.render_alert(.Info, s, s))
+    assert_same_safe(render_alert(.Success, "", s), bloodui.core.render_alert(.Success, "", s))
+    assert_same_safe(render_alert(.Warning, s, ""), bloodui.core.render_alert(.Warning, s, ""))
+    assert_same_safe(render_alert(.Danger, s, s), bloodui.core.render_alert(.Danger, s, s))
+}
+
+priv fn empty_state_variants(k: u64) -> (EmptyKind, bloodui.core.EmptyKind, HeadingLevel, bloodui.core.HeadingLevel) {
+    match k {
+        0u64 => (.Empty, .Empty, .H2, .H2)
+        1u64 => (.Loading, .Loading, .H3, .H3)
+        _ => (.Error, .Error, .H4, .H4)
+    }
+}
+
+priv fn check_avatar_empty(s: str, url: str) {
+    assert initials_of(s) == bloodui.core.initials_of(s)
+    assert_same_safe(render_avatar(s, url, false), bloodui.core.render_avatar(s, url, false))
+    assert_same_safe(render_avatar(s, url, true), bloodui.core.render_avatar(s, url, true))
+    assert_same_safe(render_avatar(s, "", false), bloodui.core.render_avatar(s, "", false))
+    let kinds: Vec<u64> = [0u64, 1u64, 2u64]
+    for k in kinds {
+        let (rk, lk, rh, lh) = empty_state_variants(k)
+        let act = if k == 2u64 { "<a href=\"/retry\">Retry</a>" } else { "" }
+        let reg = render_empty_state(EmptyStateProps { kind: rk, heading_level: rh, title: s.clone(), description: s.clone(), action_html: act.clone() })
+        let lib = bloodui.core.render_empty_state(bloodui.core.EmptyStateProps { kind: lk, heading_level: lh, title: s.clone(), description: s.clone(), action_html: act })
+        assert_same_safe(reg, lib)
+    }
+}
+
+test "button, badge, card, alert, avatar and empty state render byte-identical HTML" {
+    let texts = hostile_texts()
+    let ids = hostile_ids()
+    let urls = hostile_urls()
+    let i: u64 = 0u64
+    while i < texts.len() {
+        let s = texts[i]
+        let id = ids[i % ids.len()]
+        let url = urls[i % urls.len()]
+        let m: u64 = 0u64
+        while m < 4u64 {
+            check_button(s, id, m)
+            m = m + 1u64
+        }
+        check_badge_card_alert(s)
+        check_avatar_empty(s, url)
+        i = i + 1u64
+    }
+    for u in urls {
+        assert_same_safe(render_avatar("Ana Costa", u, false), bloodui.core.render_avatar("Ana Costa", u, false))
+    }
+}

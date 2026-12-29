@@ -1,0 +1,246 @@
+namespace bloodui.site
+
+test "escape_xml escapes XML entities, neutralizes CDATA close, and strips illegal C0/DEL bytes" {
+    assert escape_xml("") == ""
+    assert escape_xml("plain text 123") == "plain text 123"
+    assert escape_xml("A & B < C > \"D\" 'E'") == "A &amp; B &lt; C &gt; &quot;D&quot; &apos;E&apos;"
+    assert escape_xml("]]>]]><script>") == "]]&gt;]]&gt;&lt;script&gt;"
+    let buf = std.bytes.Bytes.with_capacity(24u64)
+    buf.push_str("ok")
+    buf.push_byte(0u8)
+    buf.push_byte(7u8)
+    buf.push_byte(9u8)
+    buf.push_byte(10u8)
+    buf.push_byte(13u8)
+    buf.push_byte(31u8)
+    buf.push_byte(127u8)
+    buf.push_str("end")
+    let cleaned = escape_xml(bytes_to_str(move buf))
+    assert cleaned == "ok\t\n\rend"
+}
+
+test "iso_date_to_rfc822 converts valid dates and timestamps and rejects invalid calendar dates" {
+    assert iso_date_to_rfc822("2026-12-28") == "Mon, 28 Dec 2026 00:00:00 GMT"
+    assert iso_date_to_rfc822("2024-02-29") == "Thu, 29 Feb 2024 00:00:00 GMT"
+    assert iso_date_to_rfc822("2025-02-29") == ""
+    assert iso_date_to_rfc822("2000-02-29") == "Tue, 29 Feb 2000 00:00:00 GMT"
+    assert iso_date_to_rfc822("1900-02-29") == ""
+    assert iso_date_to_rfc822("1970-01-01") == "Thu, 01 Jan 1970 00:00:00 GMT"
+    assert iso_date_to_rfc822("2026-12-28T15:30:00Z") == "Mon, 28 Dec 2026 15:30:00 GMT"
+    assert iso_date_to_rfc822("2026-12-28t09:05:59z") == "Mon, 28 Dec 2026 09:05:59 GMT"
+    assert iso_date_to_rfc822("2026-06-15T23:59:59Z") == "Mon, 15 Jun 2026 23:59:59 GMT"
+    assert iso_date_to_rfc822("") == ""
+    assert iso_date_to_rfc822("not-a-date") == ""
+    assert iso_date_to_rfc822("0000-01-01") == ""
+    assert iso_date_to_rfc822("2026-00-10") == ""
+    assert iso_date_to_rfc822("2026-13-10") == ""
+    assert iso_date_to_rfc822("2026-04-31") == ""
+    assert iso_date_to_rfc822("2026-12-28T24:00:00Z") == ""
+    assert iso_date_to_rfc822("2026-12-28T12:60:00Z") == ""
+    assert iso_date_to_rfc822("2026-12-28T12:00:60Z") == ""
+    assert iso_date_to_rfc822("2026-12-28T12:00:00+02:00") == ""
+    assert iso_date_to_rfc822("2026-12-28 extra") == ""
+}
+
+test "render_rss_xml and render_rss_feed render valid RSS 2.0 with sanitized links, guids, categories, and bounds" {
+    let ch = RssChannel {
+        title: "BloodUI <Blog> & Notes",
+        link: "https://bloodui.dev/blog",
+        description: "Pure Blood UI updates ]]> safe",
+        language: "en-US",
+        last_build_date_iso: "2026-12-28T15:30:00Z",
+        self_url: "https://bloodui.dev/feed.xml",
+    }
+    let items: Vec<RssItem> = [
+        RssItem {
+            title: "Phase 1: Feeds & \"XML\"",
+            link: "https://bloodui.dev/blog/feeds?a=1&b=2",
+            pub_date_iso: "2026-12-28",
+            description: "Zero bloat <script>alert(1)</script>",
+            categories: ["blood", "rss & atom", "", "   "],
+        },
+        RssItem {
+            title: "Opaque GUID & Blocked Links",
+            link: "javascript:alert(1)",
+            guid: "urn:post:opaque-42",
+            pub_date_iso: "2025-02-29",
+            description: "Bad date omitted",
+            categories: ["security"],
+        },
+    ]
+    let xml = render_rss_xml(ch, items.view_of())
+    assert xml.starts_with("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<rss version=\"2.0\" xmlns:atom=\"http://www.w3.org/2005/Atom\">\n")
+    assert xml.contains("<title>BloodUI &lt;Blog&gt; &amp; Notes</title>")
+    assert xml.contains("<link>https://bloodui.dev/blog</link>")
+    assert xml.contains("<description>Pure Blood UI updates ]]&gt; safe</description>")
+    assert xml.contains("<language>en-US</language>")
+    assert xml.contains("<lastBuildDate>Mon, 28 Dec 2026 15:30:00 GMT</lastBuildDate>")
+    assert xml.contains("<atom:link href=\"https://bloodui.dev/feed.xml\" rel=\"self\" type=\"application/rss+xml\"/>")
+    assert xml.contains("<title>Phase 1: Feeds &amp; &quot;XML&quot;</title>")
+    assert xml.contains("<link>https://bloodui.dev/blog/feeds?a=1&amp;b=2</link>")
+    assert xml.contains("<guid isPermaLink=\"true\">https://bloodui.dev/blog/feeds?a=1&amp;b=2</guid>")
+    assert xml.contains("<pubDate>Mon, 28 Dec 2026 00:00:00 GMT</pubDate>")
+    assert xml.contains("<description>Zero bloat &lt;script&gt;alert(1)&lt;/script&gt;</description>")
+    assert xml.contains("<category>blood</category>")
+    assert xml.contains("<category>rss &amp; atom</category>")
+    assert !xml.contains("<category></category>")
+    assert xml.contains("<guid isPermaLink=\"false\">urn:post:opaque-42</guid>")
+    assert !xml.contains("javascript:")
+    assert std.text.count(xml, "<pubDate>") == 1u64
+
+    let space_ch = RssChannel {
+        title: "Space URL Guard",
+        link: "https://example.com/a b",
+        description: "Reject inner ASCII spaces in feed URLs",
+        self_url: "https://example.com/feed 1.xml",
+    }
+    let space_items: Vec<RssItem> = [
+        RssItem {
+            title: "Space Link",
+            link: "https://example.com/post 1",
+            guid: "https://example.com/guid 1",
+        },
+    ]
+    let space_rss = render_rss_xml(space_ch, space_items.view_of())
+    assert !space_rss.contains("<link>")
+    assert !space_rss.contains("atom:link")
+    assert !space_rss.contains("isPermaLink=\"true\"")
+    let space_atom = render_atom_feed(space_ch, space_items.view_of())
+    assert !space_atom.contains("href=\"https://example.com/")
+
+    let simple = render_rss_feed("My Feed", "https://example.com", "Daily notes", items.view_of())
+    assert simple.contains("<rss version=\"2.0\">\n")
+    assert !simple.contains("xmlns:atom")
+    assert simple.contains("<title>My Feed</title>")
+    assert simple.contains("<language>en</language>")
+}
+
+test "render_atom_feed renders Atom 1.0 with RFC 3339 updated timestamps and strict link sanitization" {
+    let ch = RssChannel {
+        title: "Indy & Henry",
+        link: "https://example.com/posts",
+        description: "Creator notes <ok>",
+        self_url: "https://example.com/atom.xml",
+    }
+    let items: Vec<RssItem> = [
+        RssItem {
+            title: "First Post",
+            link: "https://example.com/posts/1",
+            pub_date_iso: "2026-12-28",
+            description: "Hello <world>",
+            categories: ["launch", ""],
+        },
+        RssItem {
+            title: "Bad Link Post",
+            link: "data:text/html,<script>x</script>",
+            pub_date_iso: "2026-12-27T08:15:30Z",
+        },
+    ]
+    let atom = render_atom_feed(ch, items.view_of())
+    assert atom.starts_with("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<feed xmlns=\"http://www.w3.org/2005/Atom\">\n")
+    assert atom.contains("  <title>Indy &amp; Henry</title>\n")
+    assert atom.contains("  <subtitle>Creator notes &lt;ok&gt;</subtitle>\n")
+    assert atom.contains("  <link href=\"https://example.com/posts\" rel=\"alternate\"/>\n")
+    assert atom.contains("  <link href=\"https://example.com/atom.xml\" rel=\"self\" type=\"application/atom+xml\"/>\n")
+    assert atom.contains("  <id>https://example.com/atom.xml</id>\n")
+    assert atom.contains("  <updated>2026-12-28T00:00:00Z</updated>\n")
+    assert atom.contains("    <link href=\"https://example.com/posts/1\" rel=\"alternate\"/>\n")
+    assert atom.contains("    <summary>Hello &lt;world&gt;</summary>\n")
+    assert atom.contains("    <category term=\"launch\"/>\n")
+    assert atom.contains("    <updated>2026-12-27T08:15:30Z</updated>\n")
+    assert atom.contains("    <id>urn:bloodui:entry:1</id>\n")
+    assert !atom.contains("data:text/html")
+    assert !atom.contains("<script>")
+}
+
+test "feeds reject non-http(s) URLs and bound max_items safely" {
+    let ch = RssChannel {
+        title: "Bound Test",
+        link: "mailto:admin@example.com",
+        description: "Relative and non-http links must be dropped",
+        self_url: "/feed.xml",
+        max_items: 3u64,
+    }
+    let many: Vec<RssItem> = []
+    let i: u64 = 0u64
+    while i < 10u64 {
+        many.push(RssItem {
+            title: "Item ${i}",
+            link: "https://example.com/p/${i}",
+            pub_date_iso: "2026-12-28",
+        })
+        i = i + 1u64
+    }
+    let rss = render_rss_xml(ch, many.view_of())
+    assert std.text.count(rss, "<item>") == 3u64
+    assert !rss.contains("mailto:")
+    assert !rss.contains("/feed.xml")
+    assert !rss.contains("xmlns:atom")
+
+    let atom = render_atom_feed(ch, many.view_of())
+    assert std.text.count(atom, "<entry>") == 3u64
+    assert atom.contains("  <id>urn:bloodui:feed</id>\n")
+
+    let zero_ch = RssChannel { title: "Empty", link: "https://example.com", description: "None", max_items: 0u64 }
+    assert std.text.count(render_rss_xml(zero_ch, many.view_of()), "<item>") == 0u64
+    assert std.text.count(render_atom_feed(zero_ch, many.view_of()), "<entry>") == 0u64
+
+    let big: Vec<RssItem> = []
+    let k: u64 = 0u64
+    while k < 520u64 {
+        big.push(RssItem { title: "P", link: "https://example.com/p" })
+        k = k + 1u64
+    }
+    let huge_ch = RssChannel { title: "Big", link: "https://example.com", description: "Cap", max_items: 9999u64 }
+    assert std.text.count(render_rss_xml(huge_ch, big.view_of()), "<item>") == MAX_FEED_ITEMS
+    assert std.text.count(render_atom_feed(huge_ch, big.view_of()), "<entry>") == MAX_FEED_ITEMS
+}
+
+test "render_page_shell emits escaped alternate RSS link when SiteMeta.feed_url is safe and drops unsafe URLs" {
+    let with_feed = render_page_shell(
+        SiteMeta {
+            site_name: "BloodUI",
+            title: "Blog",
+            feed_url: "/feed.xml",
+            feed_title: "BloodUI \"RSS\" & <News>",
+        },
+        "",
+        "<p>hi</p>",
+        "",
+    )
+    assert with_feed.contains("<link rel=\"alternate\" type=\"application/rss+xml\" title=\"BloodUI &quot;RSS&quot; &amp; &lt;News&gt;\" href=\"/feed.xml\"/>\n")
+
+    let default_title = render_page_shell(
+        SiteMeta {
+            site_name: "BloodUI",
+            title: "Blog",
+            feed_url: "https://bloodui.dev/rss.xml",
+        },
+        "",
+        "<p>hi</p>",
+        "",
+    )
+    assert default_title.contains("<link rel=\"alternate\" type=\"application/rss+xml\" title=\"RSS Feed\" href=\"https://bloodui.dev/rss.xml\"/>\n")
+
+    let unsafe_feed = render_page_shell(
+        SiteMeta {
+            site_name: "BloodUI",
+            title: "Blog",
+            feed_url: "javascript:alert(1)",
+            feed_title: "Evil",
+        },
+        "",
+        "<p>hi</p>",
+        "",
+    )
+    assert !unsafe_feed.contains("application/rss+xml")
+    assert !unsafe_feed.contains("javascript:")
+
+    let no_feed = render_page_shell(
+        SiteMeta { site_name: "BloodUI", title: "Blog" },
+        "",
+        "<p>hi</p>",
+        "",
+    )
+    assert !no_feed.contains("application/rss+xml")
+}

@@ -1,0 +1,171 @@
+{
+  "version": 1,
+  "max_file_lines": 800,
+  "max_file_bytes": 4194304,
+  "max_binary_bytes": 1048576,
+  "defaults": true,
+  "anti_cheat": true,
+  "hygiene": true,
+  "entropy_secrets": true,
+  "duplication": false,
+  "unused_exports": false,
+  "protected_paths": [
+    ".github/workflows/"
+  ],
+  "max_changed_files": 120,
+  "max_changed_lines": 10000,
+  "commit_conventional": true,
+  "required_trailers": [
+    "Task:",
+    "Why:",
+    "Verified:",
+    "Unchecked:"
+  ],
+  "wt_pool_size": 6,
+  "wt_max_age_min": 60,
+  "wt_deps_cache": true,
+  "gate_max_load": 0.0,
+  "ci_autostart": true,
+  "skip_dirs": [
+    ".git",
+    ".blood",
+    ".cache",
+    "build",
+    "dist",
+    "target"
+  ],
+  "rules": [],
+  "steps": [
+    {
+      "id": "blood-check",
+      "cmd": "blood check",
+      "inputs": [
+        "workspace.blood",
+        "package.lock",
+        "blood-toolchain.toml",
+        "packages/"
+      ],
+      "timeout_s": 300
+    },
+    {
+      "id": "test-core-themes",
+      "cmd": "blood test packages/core packages/themes packages/wasm",
+      "inputs": [
+        "workspace.blood",
+        "package.lock",
+        "blood-toolchain.toml",
+        "packages/core/",
+        "packages/themes/",
+        "packages/wasm/"
+      ],
+      "timeout_s": 600,
+      "min_tests": 81
+    },
+    {
+      "id": "test-site",
+      "cmd": "blood test packages/site",
+      "inputs": [
+        "workspace.blood",
+        "package.lock",
+        "blood-toolchain.toml",
+        "packages/core/",
+        "packages/themes/",
+        "packages/site/"
+      ],
+      "timeout_s": 600,
+      "min_tests": 58
+    },
+    {
+      "id": "test-cli",
+      "cmd": "bash scripts/embed-registry.sh --check && blood test packages/cli",
+      "inputs": [
+        "workspace.blood",
+        "package.lock",
+        "blood-toolchain.toml",
+        "packages/core/",
+        "packages/themes/",
+        "packages/site/",
+        "packages/cli/",
+        "registry.json",
+        "registry/",
+        "packages/registry-parity/",
+        "scripts/sync-registry-parity.sh",
+        "scripts/embed-registry.sh"
+      ],
+      "timeout_s": 600,
+      "min_tests": 37
+    },
+    {
+      "id": "test-registry-parity",
+      "cmd": "bash scripts/sync-registry-parity.sh --check && blood test packages/registry-parity",
+      "inputs": [
+        "workspace.blood",
+        "package.lock",
+        "blood-toolchain.toml",
+        "packages/core/",
+        "packages/themes/",
+        "packages/site/",
+        "packages/registry-parity/",
+        "registry/",
+        "scripts/sync-registry-parity.sh"
+      ],
+      "timeout_s": 600,
+      "min_tests": 22
+    },
+    {
+      "id": "registry-guards",
+      "cmd": "bash scripts/test-embed-registry.sh && bash scripts/test-sync-registry-parity.sh",
+      "inputs": [
+        "scripts/embed-registry.sh",
+        "scripts/sync-registry-parity.sh",
+        "scripts/test-embed-registry.sh",
+        "scripts/test-sync-registry-parity.sh"
+      ],
+      "timeout_s": 120
+    },
+    {
+      "id": "bandage",
+      "cmd": "bandage . && bandage complexity .",
+      "inputs": [
+        "packages/"
+      ],
+      "timeout_s": 300
+    },
+    {
+      "id": "clot-check",
+      "cmd": "clot check . --strict && clot secrets .",
+      "timeout_s": 120
+    }
+  ],
+  "queue_policies": [
+    {
+      "branch": "main",
+      "required": [
+        "blood-check",
+        "test-core-themes",
+        "test-site",
+        "test-cli",
+        "test-registry-parity",
+        "registry-guards",
+        "bandage",
+        "clot-check"
+      ],
+      "min_tests": 198
+    }
+  ],
+  "merge_queue": {
+    "parallel": 2,
+    "batch_min": 1,
+    "batch_max": 3,
+    "partition": "affected",
+    "retry_flaky": true,
+    "pending_failure_depth": 1
+  },
+  "land_remote": "origin",
+  "land_branch": "main",
+  "commit_rules": {
+    "ticket": "Task: (cl-[0-9a-f]{4,}|[jt]_[0-9a-f]{6,}|founder-request|maintenance)\\b",
+    "max_chars": 1500,
+    "land_check": true
+  }
+}

@@ -1,0 +1,128 @@
+namespace bloodui.registry_parity
+
+// registry/sections/* vs packages/site sections. The two copies expose
+// different props and markup (registry sections are condensed, standalone
+// templates), so byte identity is not expected: both copies must instead hold
+// the same safety properties on the same hostile text and URLs.
+
+priv fn assert_both_safe(reg: str, lib: str) {
+    assert_html_safe(reg)
+    assert_html_safe(lib)
+}
+
+priv fn check_nav_hero(s: str, u: str) {
+    let reg = render_navbar(NavbarProps {
+        id: s.clone(), brand_name: s.clone(), brand_href: u.clone(), skip_to: u.clone(), nav_label: s.clone(),
+        links: [NavLink { label: s.clone(), href: u.clone(), current: true }, NavLink { label: s.clone(), href: u.clone() }],
+        cta_label: s.clone(), cta_href: u.clone(),
+    })
+    let lib = bloodui.site.render_navbar(bloodui.site.NavbarProps {
+        id: s.clone(), brand: s.clone(), brand_href: u.clone(),
+        links: [bloodui.site.NavLink { label: s.clone(), href: u.clone(), active: true }, bloodui.site.NavLink { label: s.clone(), href: u.clone() }],
+        cta_label: s.clone(), cta_href: u.clone(), show_theme_toggle: true, dark_mode: true,
+    })
+    assert_both_safe(reg, lib)
+    let reg_h = render_hero(HeroProps {
+        eyebrow: s.clone(), title: s.clone(), lead: s.clone(),
+        actions: [HeroAction { label: s.clone(), href: u.clone() }, HeroAction { label: s.clone(), href: u.clone(), primary: false }],
+    })
+    let lib_h = bloodui.site.render_hero(bloodui.site.HeroProps {
+        eyebrow: s.clone(), title: s.clone(), subtitle: s.clone(), primary_cta_label: s.clone(), primary_cta_href: u.clone(),
+        secondary_cta_label: s.clone(), secondary_cta_href: u.clone(), preview_html: "<p>trusted preview</p>",
+    })
+    assert_both_safe(reg_h, lib_h)
+}
+
+priv fn check_bench_faq_feature(s: str, u: str) {
+    let reg_b = render_benchmark_strip(BenchmarkStripProps {
+        aria_label: s.clone(), items: [BenchmarkItem { label: s.clone(), value: .Some(s.clone()), detail: s.clone() }, BenchmarkItem { label: s.clone() }],
+    })
+    let lib_b = bloodui.site.render_benchmark_strip([
+        bloodui.site.BenchmarkMetric { label: s.clone(), value: .Some(s.clone()), delta: s.clone(), note: s.clone() },
+        bloodui.site.BenchmarkMetric { label: s.clone() },
+    ])
+    assert_both_safe(reg_b, lib_b)
+    let reg_f = render_faq(FaqProps { id: s.clone(), heading: s.clone(), items: [FaqItem { question: s.clone(), answer: s.clone(), open: true }] })
+    let lib_f = bloodui.site.render_faq(s, s, [bloodui.site.FaqItem { id: s.clone(), question: s.clone(), answer: s.clone(), open: true }])
+    assert_both_safe(reg_f, lib_f)
+    let reg_fs = render_feature_split(FeatureSplitProps {
+        eyebrow: s.clone(), title: s.clone(), description: s.clone(), bullets: [s.clone(), s.clone()],
+        media_html: "<p>trusted media</p>", reverse: true, cta_label: s.clone(), cta_href: u.clone(),
+    })
+    let lib_fs = bloodui.site.render_feature_split(bloodui.site.FeatureSplitProps {
+        heading: s.clone(), subheading: s.clone(),
+        items: [bloodui.site.FeatureItem { eyebrow: s.clone(), title: s.clone(), description: s.clone(), bullets: [s.clone()], visual_html: "<p>trusted visual</p>" }],
+    })
+    assert_both_safe(reg_fs, lib_fs)
+}
+
+priv fn check_pricing_waitlist(s: str, u: str, id: str) {
+    let reg_p = render_pricing_grid(PricingGridProps {
+        id: id.clone(), heading: s.clone(), subheading: s.clone(), terms: s.clone(), test_mode: true,
+        tiers: [PricingTier {
+            id: id.clone(), name: s.clone(), price: s.clone(), cadence: s.clone(), summary: s.clone(), features: [s.clone()],
+            cta_label: s.clone(), cta_href: u.clone(), popular: true, badge: s.clone(),
+        }],
+    })
+    let lib_p = bloodui.site.render_pricing_grid(bloodui.site.PricingGridProps {
+        heading: s.clone(), subheading: s.clone(), terms: s.clone(), test_mode: true,
+        tiers: [bloodui.site.PricingTier {
+            id: id.clone(), name: s.clone(), price_total: s.clone(), price_equiv: s.clone(), summary: s.clone(), features: [s.clone()],
+            cta_label: s.clone(), cta_href: u.clone(), highlighted: true, badge: s.clone(),
+        }],
+    })
+    assert_both_safe(reg_p, lib_p)
+    let reg_w = render_waitlist(WaitlistProps {
+        id: id.clone(), action: u.clone(), heading: s.clone(), description: s.clone(), email_label: s.clone(),
+        placeholder: s.clone(), submit_label: s.clone(), privacy_note: s.clone(),
+    })
+    let lib_w = bloodui.site.render_waitlist_block(bloodui.site.WaitlistProps {
+        id: id.clone(), action: u.clone(), heading: s.clone(), description: s.clone(), email_label: s.clone(),
+        email_placeholder: s.clone(), submit_label: s.clone(), privacy_note: s.clone(),
+    })
+    assert_both_safe(reg_w, lib_w)
+    let reg_l = render_legal_footer(LegalFooterProps {
+        brand_name: s.clone(), copyright_year: s.clone(), notice: s.clone(),
+        columns: [FooterColumn { title: s.clone(), links: [FooterLink { label: s.clone(), href: u.clone() }] }],
+        legal_links: [FooterLink { label: s.clone(), href: u.clone() }],
+    })
+    let lib_l = bloodui.site.render_legal_footer(bloodui.site.LegalFooterProps {
+        brand: s.clone(), tagline: s.clone(), copyright: s.clone(), privacy_href: u.clone(), terms_href: u.clone(),
+        license_label: s.clone(), license_href: u.clone(),
+        columns: [bloodui.site.FooterColumn { heading: s.clone(), links: [bloodui.site.NavLink { label: s.clone(), href: u.clone() }] }],
+    })
+    assert_both_safe(reg_l, lib_l)
+}
+
+priv fn check_docs_shell(s: str, u: str) {
+    let reg = render_docs_shell(DocsShellProps {
+        title: s.clone(), sidebar_label: s.clone(), content_html: "<p>trusted content</p>",
+        groups: [DocsNavGroup { title: s.clone(), items: [DocsNavItem { label: s.clone(), href: u.clone(), current: true }] }],
+        prev_label: s.clone(), prev_href: u.clone(), next_label: s.clone(), next_href: u.clone(),
+    })
+    let lib = bloodui.site.render_docs_shell(bloodui.site.DocsShellProps {
+        title: s.clone(), subtitle: s.clone(), content_html: "<p>trusted content</p>",
+        groups: [bloodui.site.DocsNavGroup { title: s.clone(), links: [bloodui.site.DocsNavLink { label: s.clone(), href: u.clone(), active: true }] }],
+        prev: .Some(bloodui.site.DocsNavLink { label: s.clone(), href: u.clone() }),
+        next: .Some(bloodui.site.DocsNavLink { label: s.clone(), href: u.clone() }),
+        toc: [bloodui.site.TocEntry { level: 2u64, text: s.clone(), id: s.clone() }], toc_label: s.clone(),
+    })
+    assert_both_safe(reg, lib)
+}
+
+test "registry and site sections stay XSS-safe on the same hostile text and URLs" {
+    let texts = hostile_texts()
+    let urls = hostile_urls()
+    let ids = hostile_ids()
+    let n = if texts.len() > urls.len() { texts.len() } else { urls.len() }
+    let i: u64 = 0u64
+    while i < n {
+        let s = texts[i % texts.len()]
+        let u = urls[i % urls.len()]
+        check_nav_hero(s, u)
+        check_bench_faq_feature(s, u)
+        check_pricing_waitlist(s, u, ids[i % ids.len()])
+        check_docs_shell(s, u)
+        i = i + 1u64
+    }
+}

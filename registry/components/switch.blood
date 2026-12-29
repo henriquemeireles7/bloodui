@@ -1,0 +1,29 @@
+namespace {{NAMESPACE}}
+
+/// Configuration properties for `render_switch` (an on/off checkbox exposed as `role="switch"`).
+@derive(Eq, Show)
+pub struct SwitchProps {
+    pub id: str = ""
+    pub name: str = ""
+    pub label: str = ""
+    pub value: str = "on"
+    pub checked: bool = false
+    pub disabled: bool = false
+    pub required: bool = false
+    pub hint: str = ""
+    pub error: str = ""
+}
+
+/// Renders an on/off switch as a native checkbox with `role="switch"` and a matching `aria-checked`.
+pub fn render_switch(props: SwitchProps) -> str {
+    let sid = sanitize_id(props.id)
+    let out = std.bytes.Bytes.with_capacity(320u64 + props.label.len() + props.value.len() + props.hint.len() + props.error.len())
+    bui_push_toggle_open(mut out, "bui-switch", sid, props.name, props.value)
+    if props.checked {
+        out.push_str(" role=\"switch\" aria-checked=\"true\" checked")
+    } else {
+        out.push_str(" role=\"switch\" aria-checked=\"false\"")
+    }
+    bui_push_toggle_close(mut out, sid, props.label, props.disabled, props.required, props.hint, props.error)
+    bui_bytes_to_str(move out)
+}

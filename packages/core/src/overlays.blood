@@ -1,0 +1,389 @@
+namespace bloodui.core
+
+/// Configuration properties for `render_dialog`.
+@derive(Eq, Show)
+pub struct DialogProps {
+    pub id: str = "dialog"
+    pub title: str = ""
+    pub body_html: str = ""
+    pub open: bool = false
+    pub mobile_sheet: bool = true
+    pub close_label: str = "Close"
+}
+
+/// Renders an accessible modal dialog (returns `""` when closed) with the named Close button last in DOM order.
+pub fn render_dialog(props: DialogProps) -> str {
+    if !props.open {
+        return ""
+    }
+    let sid = sanitize_id(props.id)
+    let sheet = if props.mobile_sheet { "mobile" } else { "modal" }
+    let close_lbl = if props.close_label.is_empty() { "Close" } else { props.close_label }
+    let out = std.bytes.Bytes.with_capacity(320u64 + props.title.len() + props.body_html.len())
+    out.push_str("<div class=\"bui-dialog-backdrop\" data-bui-dialog><div class=\"bui-dialog\" role=\"dialog\" aria-modal=\"true\" aria-labelledby=\"")
+    out.push_str(sid)
+    out.push_str("-title\" data-sheet=\"")
+    out.push_str(sheet)
+    out.push_str("\"><h2 id=\"")
+    out.push_str(sid)
+    out.push_str("-title\" class=\"bui-dialog-title\">")
+    push_escaped_html(mut out, props.title)
+    out.push_str("</h2><div class=\"bui-dialog-body\">")
+    out.push_str(props.body_html)
+    out.push_str("</div><button type=\"button\" class=\"bui-btn bui-dialog-close\" data-bui-close aria-label=\"")
+    push_escaped_attr(mut out, close_lbl)
+    out.push_str("\">")
+    push_escaped_html(mut out, close_lbl)
+    out.push_str("</button></div></div>")
+    bytes_to_str(move out)
+}
+
+/// Single tab definition inside `TabsProps`.
+@derive(Eq, Show)
+pub struct TabItem {
+    pub id: str
+    pub label: str
+    pub panel_html: str
+    pub disabled: bool = false
+}
+
+/// Configuration properties for `render_tabs`.
+@derive(Eq, Show)
+pub struct TabsProps {
+    pub id: str = "tabs"
+    pub label: str = ""
+    pub active_id: str = ""
+    pub tabs: Vec<TabItem> = []
+}
+
+priv fn find_str_index(ids: [str], target: str) -> Option<u64> {
+    let i: u64 = 0u64
+    while i < ids.len() {
+        if ids[i] == target {
+            return .Some(i)
+        }
+        i = i + 1u64
+    }
+    .None
+}
+
+/// Computes the next focused tab ID for keyboard navigation (`ArrowLeft`, `ArrowRight`, `Home`, `End`).
+pub fn tab_after_key(ids: [str], current: str, key: str) -> Option<str> {
+    let n = ids.len()
+    if n == 0u64 {
+        return .None
+    }
+    if key == "Home" {
+        return .Some(ids[0u64].clone())
+    }
+    if key == "End" {
+        return .Some(ids[n - 1u64].clone())
+    }
+    match find_str_index(ids, current) {
+        .None => .None
+        .Some(idx) => {
+            if key == "ArrowRight" {
+                .Some(ids[(idx + 1u64) % n].clone())
+            } else if key == "ArrowLeft" {
+                let prev = if idx == 0u64 { n - 1u64 } else { idx - 1u64 }
+                .Some(ids[prev].clone())
+            } else {
+                .None
+            }
+        }
+    }
+}
+
+priv fn resolve_active_tab(tabs: [TabItem], active_id: str) -> Option<u64> {
+    let first_enabled: Option<u64> = .None
+    let i: u64 = 0u64
+    while i < tabs.len() {
+        if !tabs[i].disabled {
+            if tabs[i].id == active_id {
+                return .Some(i)
+            }
+            match first_enabled {
+                .None => first_enabled = .Some(i)
+                .Some(_) => {}
+            }
+        }
+        i = i + 1u64
+    }
+    first_enabled
+}
+
+priv fn is_selected_idx(selected: Option<u64>, idx: u64) -> bool {
+    match selected {
+        .Some(s) => s == idx
+        .None => false
+    }
+}
+
+priv fn push_tab_button(mut out: std.bytes.Bytes, sid: str, tab: TabItem, is_sel: bool) {
+    out.push_str("<button type=\"button\" role=\"tab\" id=\"")
+    out.push_str(sid)
+    out.push_str("-tab-")
+    push_sanitized_id(mut out, tab.id)
+    out.push_str("\" class=\"bui-tab\" aria-controls=\"")
+    out.push_str(sid)
+    out.push_str("-panel-")
+    push_sanitized_id(mut out, tab.id)
+    out.push_str("\" aria-selected=\"")
+    out.push_str(if is_sel { "true" } else { "false" })
+    out.push_str("\" tabindex=\"")
+    out.push_str(if is_sel { "0" } else { "-1" })
+    out.push_str("\"")
+    if tab.disabled {
+        out.push_str(" aria-disabled=\"true\"")
+    }
+    out.push_str(">")
+    push_escaped_html(mut out, tab.label)
+    out.push_str("</button>")
+}
+
+priv fn push_tab_panel(mut out: std.bytes.Bytes, sid: str, tab: TabItem, is_sel: bool) {
+    out.push_str("<div role=\"tabpanel\" id=\"")
+    out.push_str(sid)
+    out.push_str("-panel-")
+    push_sanitized_id(mut out, tab.id)
+    out.push_str("\" aria-labelledby=\"")
+    out.push_str(sid)
+    out.push_str("-tab-")
+    push_sanitized_id(mut out, tab.id)
+    out.push_str("\" class=\"bui-tabpanel\"")
+    if !is_sel {
+        out.push_str(" hidden")
+    }
+    out.push_str(">")
+    out.push_str(tab.panel_html)
+    out.push_str("</div>")
+}
+
+/// Renders an accessible tablist with roving tabindex, fallback to the first enabled tab, and all panels mounted.
+pub fn render_tabs(props: TabsProps) -> str {
+    let sid = sanitize_id(props.id)
+    let view = props.tabs.view_of()
+    let selected = resolve_active_tab(view, props.active_id)
+    let out = std.bytes.Bytes.with_capacity(256u64 + view.len() * 192u64)
+    out.push_str("<div class=\"bui-tabs\" id=\"")
+    out.push_str(sid)
+    out.push_str("\" data-bui-tabs><div class=\"bui-tablist\" role=\"tablist\" aria-label=\"")
+    push_escaped_attr(mut out, props.label)
+    out.push_str("\">")
+    let i: u64 = 0u64
+    while i < view.len() {
+        push_tab_button(mut out, sid, view[i], is_selected_idx(selected, i))
+        i = i + 1u64
+    }
+    out.push_str("</div>")
+    let j: u64 = 0u64
+    while j < view.len() {
+        push_tab_panel(mut out, sid, view[j], is_selected_idx(selected, j))
+        j = j + 1u64
+    }
+    out.push_str("</div>")
+    bytes_to_str(move out)
+}
+
+/// Single collapsible item inside `render_accordion`.
+@derive(Eq, Show)
+pub struct AccordionItem {
+    pub id: str
+    pub title: str
+    pub body_html: str
+    pub open: bool = false
+}
+
+priv fn push_accordion_item(mut out: std.bytes.Bytes, sid: str, item: AccordionItem) {
+    let iid = sanitize_id(item.id)
+    out.push_str("<div class=\"bui-accordion-item\"><h3 class=\"bui-accordion-head\"><button type=\"button\" id=\"")
+    out.push_str(sid)
+    out.push_str("-btn-")
+    out.push_str(iid)
+    out.push_str("\" class=\"bui-accordion-trigger\" aria-expanded=\"")
+    out.push_str(if item.open { "true" } else { "false" })
+    out.push_str("\" aria-controls=\"")
+    out.push_str(sid)
+    out.push_str("-panel-")
+    out.push_str(iid)
+    out.push_str("\">")
+    push_escaped_html(mut out, item.title)
+    out.push_str("</button></h3><div id=\"")
+    out.push_str(sid)
+    out.push_str("-panel-")
+    out.push_str(iid)
+    out.push_str("\" class=\"bui-accordion-panel\" role=\"region\" aria-labelledby=\"")
+    out.push_str(sid)
+    out.push_str("-btn-")
+    out.push_str(iid)
+    out.push_str("\"")
+    if !item.open {
+        out.push_str(" hidden")
+    }
+    out.push_str(">")
+    out.push_str(item.body_html)
+    out.push_str("</div></div>")
+}
+
+/// Renders an accessible accordion with `aria-expanded`, `aria-controls`, and hidden collapsed panels.
+pub fn render_accordion(id: str, items: [AccordionItem]) -> str {
+    let sid = sanitize_id(id)
+    let out = std.bytes.Bytes.with_capacity(128u64 + items.len() * 192u64)
+    out.push_str("<div class=\"bui-accordion\" id=\"")
+    out.push_str(sid)
+    out.push_str("\" data-bui-accordion>")
+    let i: u64 = 0u64
+    while i < items.len() {
+        push_accordion_item(mut out, sid, items[i])
+        i = i + 1u64
+    }
+    out.push_str("</div>")
+    bytes_to_str(move out)
+}
+
+/// Single action or separator entry inside `MenuProps`.
+@derive(Eq, Show)
+pub struct MenuItem {
+    pub id: str = ""
+    pub label: str = ""
+    pub disabled: bool = false
+    pub separator: bool = false
+    pub danger: bool = false
+}
+
+/// Configuration properties for `render_menu`.
+@derive(Eq, Show)
+pub struct MenuProps {
+    pub id: str = "menu"
+    pub trigger_label: str = "Menu"
+    pub open: bool = false
+    pub items: Vec<MenuItem> = []
+}
+
+priv fn push_menu_item(mut out: std.bytes.Bytes, item: MenuItem) {
+    if item.separator {
+        out.push_str("<hr class=\"bui-menu-sep\" role=\"separator\"/>")
+        return
+    }
+    out.push_str("<button type=\"button\" role=\"menuitem\" class=\"bui-menu-item\"")
+    if !item.id.is_empty() {
+        out.push_str(" data-item-id=\"")
+        push_sanitized_id(mut out, item.id)
+        out.push_str("\"")
+    }
+    if item.danger {
+        out.push_str(" data-tone=\"danger\"")
+    }
+    if item.disabled {
+        out.push_str(" aria-disabled=\"true\"")
+    }
+    out.push_str(">")
+    push_escaped_html(mut out, item.label)
+    out.push_str("</button>")
+}
+
+/// Renders an accessible dropdown menu trigger and `role="menu"` list with separator and `aria-disabled` support.
+pub fn render_menu(props: MenuProps) -> str {
+    let sid = sanitize_id(props.id)
+    let out = std.bytes.Bytes.with_capacity(256u64 + props.items.len() * 96u64)
+    out.push_str("<div class=\"bui-menu\" data-bui-menu><button type=\"button\" id=\"")
+    out.push_str(sid)
+    out.push_str("-trigger\" class=\"bui-btn bui-menu-trigger\" aria-haspopup=\"menu\" aria-expanded=\"")
+    out.push_str(if props.open { "true" } else { "false" })
+    out.push_str("\" aria-controls=\"")
+    out.push_str(sid)
+    out.push_str("-list\">")
+    push_escaped_html(mut out, props.trigger_label)
+    out.push_str("</button><div id=\"")
+    out.push_str(sid)
+    out.push_str("-list\" class=\"bui-menu-list\" role=\"menu\" aria-labelledby=\"")
+    out.push_str(sid)
+    out.push_str("-trigger\"")
+    if !props.open {
+        out.push_str(" hidden")
+    }
+    out.push_str(">")
+    let i: u64 = 0u64
+    while i < props.items.len() {
+        push_menu_item(mut out, props.items[i])
+        i = i + 1u64
+    }
+    out.push_str("</div></div>")
+    bytes_to_str(move out)
+}
+
+/// Maximum number of concurrent visible toasts before eviction runs.
+pub const MAX_TOASTS: u64 = 3u64
+
+/// Single toast notification item.
+@derive(Eq, Show)
+pub struct ToastItem {
+    pub id: str
+    pub message: str
+    pub tone: Tone = .Neutral
+}
+
+priv fn eviction_index(list: [ToastItem]) -> u64 {
+    let i: u64 = 0u64
+    while i < list.len() {
+        if list[i].tone != .Danger {
+            return i
+        }
+        i = i + 1u64
+    }
+    0u64
+}
+
+/// Appends a toast while enforcing `MAX_TOASTS`, evicting the oldest non-danger toast before any danger toast.
+pub fn add_toast(existing: [ToastItem], next: ToastItem) -> Vec<ToastItem> {
+    let out: Vec<ToastItem> = []
+    let i: u64 = 0u64
+    while i < existing.len() {
+        out.push(existing[i].clone())
+        i = i + 1u64
+    }
+    while out.len() >= MAX_TOASTS {
+        let drop_idx = eviction_index(out.view_of())
+        let _removed: Option<ToastItem> = try { .Some(out.remove(drop_idx)?) } catch { std.NotFound { .. } => .None }
+    }
+    out.push(next.clone())
+    out
+}
+
+priv fn push_toast_item(mut out: std.bytes.Bytes, toast: ToastItem) {
+    let tid = sanitize_id(toast.id)
+    out.push_str("<div class=\"bui-toast\" data-tone=\"")
+    out.push_str(tone_attr(toast.tone))
+    out.push_str("\" data-toast-id=\"")
+    out.push_str(tid)
+    out.push_str("\"><p>")
+    push_escaped_html(mut out, toast.message)
+    out.push_str("</p><button type=\"button\" class=\"bui-toast-dismiss\" data-bui-dismiss=\"")
+    out.push_str(tid)
+    out.push_str("\" aria-label=\"Dismiss: ")
+    push_escaped_attr(mut out, toast.message)
+    out.push_str("\">Dismiss</button></div>")
+}
+
+/// Renders the persistent toast live region (always emitting both `role="alert"` and `role="status"` containers).
+pub fn render_toast_region(toasts: [ToastItem]) -> str {
+    let out = std.bytes.Bytes.with_capacity(128u64 + toasts.len() * 192u64)
+    out.push_str("<div class=\"bui-toast-region\"><div role=\"alert\">")
+    let i: u64 = 0u64
+    while i < toasts.len() {
+        if toasts[i].tone == .Danger {
+            push_toast_item(mut out, toasts[i])
+        }
+        i = i + 1u64
+    }
+    out.push_str("</div><div role=\"status\">")
+    let j: u64 = 0u64
+    while j < toasts.len() {
+        if toasts[j].tone != .Danger {
+            push_toast_item(mut out, toasts[j])
+        }
+        j = j + 1u64
+    }
+    out.push_str("</div></div>")
+    bytes_to_str(move out)
+}

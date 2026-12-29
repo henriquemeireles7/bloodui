@@ -1,0 +1,509 @@
+namespace bloodui.site
+
+test "package metadata and progressive JS under 3 KB" {
+    assert package_name() == "bloodui.site"
+    assert version() == "0.1.0"
+    let js = render_progressive_js()
+    let sz = progressive_js_byte_len()
+    assert sz > 0u64
+    assert sz < 3072u64
+    assert js.contains("data-bui-theme-toggle")
+    assert js.contains("data-bui-copy-code")
+    assert js.contains("data-bui-tabs")
+    assert js.contains("data-bui-accordion")
+    assert js.contains("data-bui-dialog")
+    assert js.contains("data-bui-busy-lock")
+    assert js.contains("data-bui-nav-toggle")
+    assert !js.contains("</script")
+}
+
+test "section 1 & 2: Navbar and Hero accessibility and escaping" {
+    let nav = render_navbar(NavbarProps {
+        id: "main-nav",
+        brand: "BloodUI <Kit>",
+        brand_href: "/",
+        links: [
+            NavLink { label: "Docs", href: "/docs", active: true },
+            NavLink { label: "Bad", href: "javascript:alert(1)" },
+        ],
+        cta_label: "Get Started",
+        cta_href: "/start",
+        dark_mode: true,
+    })
+    assert nav.contains("BloodUI &lt;Kit&gt;")
+    assert nav.contains("aria-current=\"page\"")
+    assert nav.contains("href=\"#\"")
+    assert !nav.contains("javascript:")
+    assert nav.contains("data-bui-theme-toggle")
+    assert nav.contains("aria-pressed=\"true\"")
+    assert nav.contains("data-bui-nav-toggle")
+    assert nav.contains("aria-controls=\"main-nav-menu\"")
+
+    let hero = render_hero(HeroProps {
+        eyebrow: "Apache-2.0 Open Source",
+        title: "Pure Blood UI",
+        subtitle: "Zero Node. Zero React.",
+        primary_cta_label: "Read Docs",
+        primary_cta_href: "/docs",
+        secondary_cta_label: "GitHub",
+        secondary_cta_href: "https://github.com/henriquemeireles7/bloodui",
+        preview_html: "<pre>code</pre>",
+    })
+    assert hero.contains("<h1 class=\"bui-hero-title\">Pure Blood UI</h1>")
+    assert hero.contains("bui-btn bui-btn--primary bui-btn--lg")
+    assert hero.contains("class=\"bui-btn bui-btn--lg\"")
+    assert hero.contains("<div class=\"bui-hero-preview\"><pre>code</pre></div>")
+}
+
+test "section 3 & 4: BenchmarkStrip unknown-never-zero and FeatureSplit alternating" {
+    let bench = render_benchmark_strip([
+        BenchmarkMetric { label: "JS Payload", value: .Some("2.3 KB"), delta: "-97%", note: "gzipped" },
+        BenchmarkMetric { label: "Live Latency", value: .None, note: "unmeasured" },
+        BenchmarkMetric { label: "Empty", value: .Some("") },
+    ])
+    assert bench.contains("aria-label=\"Benchmarks\"")
+    assert bench.contains("2.3 KB")
+    assert bench.contains("<span class=\"bui-benchmark-value\">—</span>")
+    assert !bench.contains("<span class=\"bui-benchmark-value\">0</span>")
+
+    let split = render_feature_split(FeatureSplitProps {
+        heading: "Why BloodUI",
+        subheading: "Accessible by construction",
+        items: [
+            FeatureItem {
+                eyebrow: "Core",
+                title: "Headless <Primitives>",
+                description: "No forced colors.",
+                bullets: ["44px touch targets", "Safe XSS escape"],
+                visual_html: "<div>v1</div>",
+            },
+            FeatureItem {
+                title: "WCAG AA Themes",
+                visual_html: "<div>v2</div>",
+            },
+        ],
+    })
+    assert split.contains("Headless &lt;Primitives&gt;")
+    assert split.contains("class=\"bui-split\"")
+    assert split.contains("class=\"bui-split bui-split--reverse\"")
+    assert split.contains("44px touch targets")
+}
+
+test "section 5: PricingGrid defaults to test_mode lock and renders terms" {
+    let html = render_pricing_grid(PricingGridProps {
+        heading: "Simple Pricing",
+        tiers: [
+            PricingTier {
+                id: "pro",
+                name: "Pro",
+                price_total: "$29/mo",
+                price_equiv: "$24/mo billed yearly",
+                summary: "For growing teams",
+                features: ["Unlimited pages", "Priority support"],
+                cta_label: "Start Pro",
+                cta_href: "/checkout?plan=pro",
+                highlighted: true,
+                badge: "Popular",
+            },
+        ],
+        terms: "30-day money-back guarantee.",
+    })
+    assert html.contains("Test mode active — no live payments or charges are processed.")
+    assert html.contains("data-bui-test-mode=\"true\"")
+    assert html.contains("bui-pricing-card--popular")
+    assert html.contains("30-day money-back guarantee.")
+
+    let live = render_pricing_grid(PricingGridProps {
+        tiers: [PricingTier { id: "free", name: "Free", price_total: "$0" }],
+        test_mode: false,
+        terms: "",
+    })
+    assert live.contains("data-bui-test-mode=\"false\"")
+    assert !live.contains("Test mode active")
+    assert live.contains("Cancel anytime. No charge until confirmed.")
+}
+
+test "section 6, 7 & 8: Faq, WaitlistBlock, and LegalFooter" {
+    let faq = render_faq("home-faq", "Questions", [
+        FaqItem { id: "q1", question: "Is it Apache-2.0?", answer: "Yes, 100% <Apache-2.0>.", open: true },
+    ])
+    assert faq.contains("<section class=\"bui-section bui-faq\">")
+    assert faq.contains("data-bui-accordion")
+    assert faq.contains("Yes, 100% &lt;Apache-2.0&gt;.")
+
+    let wl = render_waitlist_block(WaitlistProps {
+        id: "beta",
+        heading: "Early Access",
+        action: "javascript:evil()",
+    })
+    assert wl.contains("action=\"#\"")
+    assert wl.contains("data-bui-purpose=\"personal-email\"")
+    assert wl.contains("type=\"submit\"")
+    assert wl.contains("data-bui-busy-lock=\"true\"")
+    assert wl.contains("No spam. Unsubscribe anytime.")
+
+    let foot = render_legal_footer(LegalFooterProps {
+        brand: "BloodUI",
+        tagline: "Pure Blood UI kit",
+        copyright: "© 2026 BloodUI",
+        columns: [
+            FooterColumn {
+                heading: "Resources",
+                links: [NavLink { label: "Docs", href: "/docs" }],
+            },
+        ],
+    })
+    assert foot.contains("class=\"bui-footer\"")
+    assert foot.contains("© 2026 BloodUI")
+    assert foot.contains("href=\"/privacy\"")
+    assert foot.contains("href=\"/terms\"")
+    assert foot.contains("Apache-2.0")
+}
+
+test "DocsShell, code block, Changelog, and Blog" {
+    let code = render_code_block("blood", "let x = \"<b>hi</b>\"")
+    assert code.contains("data-bui-copy-code")
+    assert code.contains("language-blood")
+    assert code.contains("&lt;b&gt;hi&lt;/b&gt;")
+
+    let docs = render_docs_shell(DocsShellProps {
+        title: "Getting Started",
+        subtitle: "Install in 1 minute",
+        groups: [
+            DocsNavGroup {
+                title: "Guide",
+                links: [DocsNavLink { label: "Intro", href: "/docs/intro", active: true }],
+            },
+        ],
+        content_html: code,
+        prev: .Some(DocsNavLink { label: "Home", href: "/" }),
+        next: .Some(DocsNavLink { label: "Themes", href: "/docs/themes" }),
+    })
+    assert docs.contains("<aside class=\"bui-docs-sidebar\" aria-label=\"Documentation\">")
+    assert docs.contains("aria-current=\"page\"")
+    assert docs.contains("<nav class=\"bui-docs-pagination\" aria-label=\"Pagination\">")
+    assert docs.contains("rel=\"prev\"")
+    assert docs.contains("rel=\"next\"")
+
+    let entry = PostEntry {
+        slug: "v0-1-0",
+        title: "Initial Release",
+        date: "2026-12-28",
+        version_tag: "v0.1.0",
+        summary: "First milestone",
+        tags: ["release", "<xss>"],
+        body_html: "<p>Shipped.</p>",
+    }
+    let ch = render_changelog_list("Changelog", [entry.clone()])
+    assert ch.contains("<time class=\"bui-post-meta\" datetime=\"2026-12-28\">2026-12-28</time>")
+    assert ch.contains("v0.1.0")
+    assert ch.contains("&lt;xss&gt;")
+
+    let post = render_blog_post(entry)
+    assert post.contains("<article class=\"bui-section bui-container bui-prose bui-blog-post\" id=\"v0-1-0\">")
+    assert post.contains("<h1>Initial Release</h1>")
+}
+
+test "safe Markdown renderer strips XSS and renders blocks and inline" {
+    let md = "# Hello World!\n\n<script>alert(1)</script> and **bold** and *em* and `<b>code</b>`.\n\n[good](https://example.com) [bad](javascript:alert(1)) [data](data:text/html,hi)\n\n> Quoted <tag>\n\n- item one\n- item two\n\n1. first\n2. second\n\n---\n\n```blood\nfn main() {}\n```"
+    let html = render_markdown(md)
+    assert html.contains("<h1 id=\"hello-world\">Hello World!</h1>")
+    assert html.contains("&lt;script&gt;alert(1)&lt;/script&gt;")
+    assert !html.contains("<script>")
+    assert html.contains("<strong>bold</strong>")
+    assert html.contains("<em>em</em>")
+    assert html.contains("<code>&lt;b&gt;code&lt;/b&gt;</code>")
+    assert html.contains("<a href=\"https://example.com\">good</a>")
+    assert html.contains("<a href=\"#\">bad</a>")
+    assert html.contains("<a href=\"#\">data</a>")
+    assert !html.contains("javascript:")
+    assert !html.contains("data:text/html")
+    assert html.contains("<blockquote><p>Quoted &lt;tag&gt;</p></blockquote>")
+    assert html.contains("<ul>\n<li>item one</li>\n<li>item two</li>\n</ul>")
+    assert html.contains("<ol>\n<li>first</li>\n<li>second</li>\n</ol>")
+    assert html.contains("<hr/>")
+    assert html.contains("data-bui-copy-code")
+    assert html.contains("fn main() {}")
+
+    let edge = render_markdown("## Sub <img onerror=x>\n\n### Third\n\n#### Fourth\n\n* star item\n\n[vb](vbscript:msgbox(1)) **<a>b</a>** *<i>e</i>*\n\n```\nunclosed <tag>")
+    assert edge.contains("<h2 id=\"sub-img-onerrorx\">Sub &lt;img onerror=x&gt;</h2>")
+    assert edge.contains("<h3 id=\"third\">Third</h3>")
+    assert edge.contains("<h4 id=\"fourth\">Fourth</h4>")
+    assert edge.contains("<li>star item</li>")
+    assert edge.contains("<a href=\"#\">vb</a>")
+    assert !edge.contains("vbscript:")
+    assert edge.contains("<strong>&lt;a&gt;b&lt;/a&gt;</strong>")
+    assert edge.contains("<em>&lt;i&gt;e&lt;/i&gt;</em>")
+    assert edge.contains("language-text")
+    assert edge.contains("unclosed &lt;tag&gt;")
+}
+
+test "SEO: OpenGraph, JSON-LD script escape, sitemap, robots, llms.txt, and page shell" {
+    let og = render_open_graph_tags(OpenGraphMeta {
+        title: "BloodUI \"Kit\"",
+        description: "Fast & accessible",
+        url: "https://bloodui.dev/docs",
+        image: "https://bloodui.dev/og.png",
+        site_name: "BloodUI",
+        twitter_handle: "@bloodui",
+    })
+    assert og.contains("og:title")
+    assert og.contains("BloodUI &quot;Kit&quot;")
+    assert og.contains("rel=\"canonical\" href=\"https://bloodui.dev/docs\"")
+    assert og.contains("twitter:card")
+
+    let ld = render_json_ld(JsonLdDoc {
+        schema_type: "Article",
+        name: "Break </script><script>alert(1)</script>",
+        description: "Safe JSON-LD",
+        url: "https://bloodui.dev/blog/safe",
+    })
+    assert ld.contains("<script type=\"application/ld+json\">")
+    assert ld.contains("\\u003c/script\\u003e")
+    assert !ld.contains("</script><script>")
+
+    let sm = render_sitemap_xml([
+        SitemapEntry { loc: "https://bloodui.dev/?a=1&b=2", lastmod: "2026-12-28", changefreq: "weekly", priority: "0.8" },
+        SitemapEntry { loc: "javascript:alert(1)" },
+    ])
+    assert sm.contains("<?xml version=\"1.0\" encoding=\"UTF-8\"?>")
+    assert sm.contains("<loc>https://bloodui.dev/?a=1&amp;b=2</loc>")
+    assert !sm.contains("javascript:")
+
+    let rb = render_robots_txt(RobotsConfig {
+        allow_paths: ["/"],
+        disallow_paths: ["/admin\nAllow: /secret"],
+        sitemap_url: "https://bloodui.dev/sitemap.xml",
+    })
+    assert rb.contains("User-agent: *\n")
+    assert rb.contains("Allow: /\n")
+    assert rb.contains("Disallow: /adminAllow: /secret\n")
+    assert rb.contains("Sitemap: https://bloodui.dev/sitemap.xml\n")
+
+    let llms = render_llms_txt(LlmsTxtConfig {
+        project_name: "BloodUI",
+        tagline: "Pure Blood UI Kit",
+        overview: "Headless primitives, WCAG AA themes, and site blocks.",
+        links: [
+            LlmsDocLink { title: "Docs", url: "https://bloodui.dev/docs", summary: "Full API reference" },
+            LlmsDocLink { title: "Bad", url: "javascript:alert(1)", summary: "ignored" },
+        ],
+    })
+    assert llms.contains("# BloodUI\n")
+    assert llms.contains("> Pure Blood UI Kit\n")
+    assert llms.contains("- [Docs](https://bloodui.dev/docs): Full API reference\n")
+    assert !llms.contains("javascript:")
+
+    let page = render_page_shell(
+        SiteMeta {
+            site_name: "BloodUI",
+            base_url: "https://bloodui.dev",
+            title: "Home",
+            description: "Zero bloat UI kit",
+            canonical_path: "/",
+            preset: .Obsidian,
+            default_mode: .Dark,
+        },
+        "<header>nav</header>",
+        "<section>body</section>",
+        "<footer>foot</footer>",
+    )
+    assert page.contains("<!DOCTYPE html>")
+    assert page.contains("data-theme=\"dark\"")
+    assert page.contains("class=\"bui-skip\"")
+    assert page.contains("--bui-accent:")
+    assert page.contains("application/ld+json")
+    assert page.contains("data-bui-theme-toggle")
+
+    let bad_og = render_open_graph_tags(OpenGraphMeta {
+        title: "Safe",
+        url: "javascript:alert(1)",
+        image: "data:image/svg+xml,<svg/>",
+    })
+    assert !bad_og.contains("javascript:")
+    assert !bad_og.contains("data:image")
+    assert !bad_og.contains("rel=\"canonical\"")
+}
+
+test "ten-rounds hardening: SEO XML ctrl, JSON-LD U+2028/U+2029, robots, llms, and aria-disabled JS" {
+    let js = render_progressive_js()
+    assert progressive_js_byte_len() < 3072u64
+    assert js.contains("[aria-disabled=\"true\"]")
+
+    let xml_bad = std.bytes.Bytes.with_capacity(16u64)
+    xml_bad.push_str("2026")
+    xml_bad.push_byte(7u8)
+    xml_bad.push_byte(127u8)
+    xml_bad.push_str("-12-28")
+    let sm = render_sitemap_xml([
+        SitemapEntry { loc: "https://bloodui.dev/", lastmod: bytes_to_str(move xml_bad) },
+    ])
+    assert sm.contains("<lastmod>2026-12-28</lastmod>")
+
+    let ls_buf = std.bytes.Bytes.with_capacity(16u64)
+    ls_buf.push_str("A")
+    ls_buf.push_byte(226u8)
+    ls_buf.push_byte(128u8)
+    ls_buf.push_byte(168u8)
+    ls_buf.push_str("B")
+    ls_buf.push_byte(226u8)
+    ls_buf.push_byte(128u8)
+    ls_buf.push_byte(169u8)
+    ls_buf.push_str("C")
+    let ld = render_json_ld(JsonLdDoc { name: bytes_to_str(move ls_buf) })
+    assert ld.contains("A\\u2028B\\u2029C")
+
+    let dis_buf = std.bytes.Bytes.with_capacity(16u64)
+    dis_buf.push_str("/secret")
+    dis_buf.push_byte(0u8)
+    dis_buf.push_str("/a")
+    let rb = render_robots_txt(RobotsConfig {
+        user_agent: "   \t  ",
+        disallow_paths: [bytes_to_str(move dis_buf)],
+    })
+    assert rb.contains("User-agent: *\n")
+    assert rb.contains("Disallow: /secret/a\n")
+
+    let llms = render_llms_txt(LlmsTxtConfig {
+        project_name: "BloodUI",
+        links: [
+            LlmsDocLink {
+                title: "Spaced [evil](https://x)",
+                url: "https://bloodui.dev/docs) [x](https://evil.com",
+                summary: "Dropped",
+            },
+            LlmsDocLink {
+                title: "Docs [evil](https://x)",
+                url: "https://bloodui.dev/docs)[x](https://evil.com",
+                summary: "Safe",
+            },
+        ],
+    })
+    assert !llms.contains("Spaced")
+    assert llms.contains("- [Docs \\[evil\\](https://x)](https://bloodui.dev/docs[x]https://evil.com): Safe\n")
+}
+
+test "llms.txt: multi-section, ## Optional, block-safe overview, and escaped brackets" {
+    let ctrl_ov = std.bytes.Bytes.with_capacity(64u64)
+    ctrl_ov.push_str("Intro for C# & Blood.")
+    ctrl_ov.push_byte(7u8)
+    ctrl_ov.push_str("\r\n# H1 Inject\r  ## Indented H2\n")
+    ctrl_ov.push_byte(0u8)
+    ctrl_ov.push_str("### Ctrl Hash\n\nSecond paragraph.")
+    let ctrl_title = std.bytes.Bytes.with_capacity(32u64)
+    ctrl_title.push_str("Break\\")
+    ctrl_title.push_byte(0u8)
+    ctrl_title.push_str("](https://evil.com)")
+    let llms = render_llms_txt(LlmsTxtConfig {
+        project_name: "Findy\n# Fake",
+        tagline: "Search & compare\r\n> fake",
+        overview: bytes_to_str(move ctrl_ov),
+        links: [
+            LlmsDocLink {
+                title: "API [v2]",
+                url: "https://findy.dev/docs/api",
+                summary: "Core\nreference",
+            },
+        ],
+        sections: [
+            LlmsSection {
+                name: "Comparisons",
+                links: [
+                    LlmsDocLink {
+                        title: bytes_to_str(move ctrl_title),
+                        url: "https://findy.dev/compare/a",
+                        summary: "Head to head",
+                    },
+                ],
+            },
+            LlmsSection {
+                name: "Ignored Optional",
+                optional: true,
+                links: [
+                    LlmsDocLink {
+                        title: "Changelog [2026]",
+                        url: "https://findy.dev/changelog",
+                        summary: "Release notes",
+                    },
+                ],
+            },
+            LlmsSection {
+                name: "###  Articles  \r\n",
+                links: [
+                    LlmsDocLink {
+                        title: "Trailing\\",
+                        url: "https://findy.dev/articles/1",
+                    },
+                ],
+            },
+            LlmsSection {
+                name: "Empty Section",
+                links: [
+                    LlmsDocLink { title: "Bad", url: "javascript:alert(1)" },
+                ],
+            },
+            LlmsSection {
+                name: "###   ",
+                links: [
+                    LlmsDocLink { title: "Fallback", url: "https://findy.dev/links" },
+                ],
+            },
+            LlmsSection {
+                name: "Second Optional",
+                optional: true,
+                links: [
+                    LlmsDocLink { title: "Bad Opt", url: "data:text/html,x" },
+                    LlmsDocLink { title: "Benchmarks", url: "https://findy.dev/bench" },
+                ],
+            },
+        ],
+    })
+    assert llms.contains("# Findy# Fake\n")
+    assert llms.contains("\n> Search & compare> fake\n")
+    assert llms.contains("\nIntro for C# & Blood.\n\\# H1 Inject\n  \\## Indented H2\n\\### Ctrl Hash\n\nSecond paragraph.\n")
+    assert !llms.contains("\n# H1 Inject")
+    assert !llms.contains("\n  ## Indented H2")
+    assert !llms.contains("\n### Ctrl Hash")
+    assert llms.contains("\n## Docs\n\n- [API \\[v2\\]](https://findy.dev/docs/api): Corereference\n")
+    assert llms.contains("\n## Comparisons\n\n- [Break\\\\\\](https://evil.com)](https://findy.dev/compare/a): Head to head\n")
+    assert llms.contains("\n## Articles\n\n- [Trailing\\\\](https://findy.dev/articles/1)\n")
+    assert llms.contains("\n## Links\n\n- [Fallback](https://findy.dev/links)\n")
+    assert !llms.contains("Empty Section")
+    assert !llms.contains("Ignored Optional")
+    assert !llms.contains("Second Optional")
+    assert !llms.contains("Bad Opt")
+    assert std.text.count(llms, "\n## Optional\n\n") == 1u64
+    assert std.text.ends_with(
+        llms,
+        "\n## Optional\n\n- [Changelog \\[2026\\]](https://findy.dev/changelog): Release notes\n- [Benchmarks](https://findy.dev/bench)\n",
+    )
+
+    let minimal = render_llms_txt(LlmsTxtConfig {
+        project_name: "Minimal",
+        tagline: "\r\n",
+        overview: "   \r\n\t  ",
+        links: [LlmsDocLink { title: "Bad", url: "javascript:alert(1)" }],
+        sections: [
+            LlmsSection { name: "Opt", optional: true, links: [LlmsDocLink { title: "X", url: "vbscript:x" }] },
+        ],
+    })
+    assert minimal == "# Minimal\n"
+}
+
+test "ten-rounds hardening: adversarial O(N) Markdown inputs complete linearly and stay escaped" {
+    let link_spam = std.bytes.Bytes.with_capacity(2048u64)
+    let bracket_spam = std.bytes.Bytes.with_capacity(512u64)
+    let i: u64 = 0u64
+    while i < 500u64 {
+        link_spam.push_str("[a](")
+        bracket_spam.push_byte(91u8)
+        i = i + 1u64
+    }
+    let out1 = render_markdown(bytes_to_str(move link_spam))
+    assert out1.contains("[a](")
+    assert !out1.contains("<a ")
+
+    let out2 = render_markdown(bytes_to_str(move bracket_spam))
+    assert out2.contains("[[[[[")
+    assert !out2.contains("<a ")
+}

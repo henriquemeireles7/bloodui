@@ -1,0 +1,185 @@
+namespace bloodui.site
+
+/// Returns the canonical package name for the website, blog, and docs kit.
+pub fn package_name() -> str {
+    "bloodui.site"
+}
+
+/// Returns the semantic version of `bloodui.site`.
+pub fn version() -> str {
+    "0.1.0"
+}
+
+/// Navigation link used in navbars, footers, and site menus.
+@derive(Eq, Show)
+pub struct NavLink {
+    pub label: str
+    pub href: str
+    pub active: bool = false
+}
+
+/// Page-level metadata and theme configuration for `render_page_shell`.
+@derive(Eq, Show)
+pub struct SiteMeta {
+    pub site_name: str = ""
+    pub base_url: str = ""
+    pub title: str = ""
+    pub description: str = ""
+    pub og_image: str = ""
+    pub canonical_path: str = "/"
+    pub author: str = ""
+    pub twitter_handle: str = ""
+    pub preset: bloodui.themes.ThemePresetId = .Paper
+    pub default_mode: bloodui.themes.ThemeMode = .Light
+    pub json_ld_html: str = ""
+    pub feed_url: str = ""
+    pub feed_title: str = ""
+}
+
+priv fn push_anchor_link(mut out: std.bytes.Bytes, cls: str, href: str, label: str, active: bool) {
+    let safe_href = bloodui.core.sanitize_url(href)
+    out.push_str("<a class=\"")
+    out.push_str(cls)
+    out.push_str("\" href=\"")
+    bloodui.core.push_escaped_attr(mut out, safe_href)
+    out.push_str("\"")
+    if active {
+        out.push_str(" aria-current=\"page\"")
+    }
+    out.push_str(">")
+    bloodui.core.push_escaped_html(mut out, label)
+    out.push_str("</a>")
+}
+
+priv fn bytes_to_str(move out: std.bytes.Bytes) -> str {
+    try { std.bytes.Bytes.into_str(move out)? } catch { _ => "" }
+}
+
+priv fn theme_mode_attr(mode: bloodui.themes.ThemeMode) -> str {
+    match mode {
+        .Light => "light"
+        .Dark => "dark"
+    }
+}
+
+priv fn trim_trailing_slash(s: str) -> str {
+    let raw: [u8] = s
+    let n = raw.len()
+    if n > 0u64 && raw[n - 1u64] == 47u8 {
+        s[0u64..(n - 1u64)].clone()
+    } else {
+        s.clone()
+    }
+}
+
+priv fn join_canonical_url(base_url: str, canonical_path: str) -> str {
+    if base_url.is_empty() {
+        return bloodui.core.sanitize_url(canonical_path)
+    }
+    let clean_base = trim_trailing_slash(base_url)
+    let raw_p: [u8] = canonical_path
+    let combined = if raw_p.len() == 0u64 {
+        "${clean_base}/"
+    } else if raw_p[0u64] == 47u8 {
+        "${clean_base}${canonical_path}"
+    } else {
+        "${clean_base}/${canonical_path}"
+    }
+    bloodui.core.sanitize_url(combined)
+}
+
+priv fn build_page_title(title: str, site_name: str) -> str {
+    if title.is_empty() {
+        return site_name.clone()
+    }
+    if site_name.is_empty() || title == site_name {
+        return title.clone()
+    }
+    "${title} — ${site_name}"
+}
+
+priv fn push_resolved_json_ld(mut out: std.bytes.Bytes, meta: SiteMeta, safe_url: str, safe_img: str) {
+    if !meta.json_ld_html.is_empty() {
+        out.push_str(meta.json_ld_html)
+        return
+    }
+    push_json_ld_fields_into(
+        mut out,
+        "WebPage",
+        meta.title,
+        meta.description,
+        safe_url,
+        safe_img,
+        meta.author,
+        "",
+    )
+}
+
+priv fn push_head_meta(mut out: std.bytes.Bytes, meta: SiteMeta, canonical: str) {
+    let full_title = build_page_title(meta.title, meta.site_name)
+    let safe_url = if canonical == "#" { "" } else { canonical }
+    let safe_img = safe_non_hash_url(meta.og_image)
+    out.push_str("<meta charset=\"utf-8\"/>\n")
+    out.push_str("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/>\n")
+    out.push_str("<title>")
+    bloodui.core.push_escaped_html(mut out, full_title)
+    out.push_str("</title>\n")
+    if !meta.description.is_empty() {
+        out.push_str("<meta name=\"description\" content=\"")
+        bloodui.core.push_escaped_attr(mut out, meta.description)
+        out.push_str("\"/>\n")
+    }
+    if !meta.author.is_empty() {
+        out.push_str("<meta name=\"author\" content=\"")
+        bloodui.core.push_escaped_attr(mut out, meta.author)
+        out.push_str("\"/>\n")
+    }
+    push_open_graph_fields_into(
+        mut out,
+        full_title,
+        meta.description,
+        "website",
+        meta.site_name,
+        safe_url,
+        safe_img,
+        if meta.og_image.is_empty() { "summary" } else { "summary_large_image" },
+        meta.twitter_handle,
+    )
+    let safe_feed = safe_non_hash_url(meta.feed_url)
+    if !safe_feed.is_empty() {
+        let feed_title = if meta.feed_title.is_empty() { "RSS Feed" } else { meta.feed_title }
+        out.push_str("<link rel=\"alternate\" type=\"application/rss+xml\" title=\"")
+        bloodui.core.push_escaped_attr(mut out, feed_title)
+        out.push_str("\" href=\"")
+        bloodui.core.push_escaped_attr(mut out, safe_feed)
+        out.push_str("\"/>\n")
+    }
+    push_resolved_json_ld(mut out, meta, safe_url, safe_img)
+    out.push_str("\n")
+}
+
+/// Renders a complete accessible HTML5 document shell with skip link, OpenGraph tags, JSON-LD, theme CSS, and `< 3 KB` progressive JS.
+pub fn render_page_shell(meta: SiteMeta, nav_html: str, body_html: str, footer_html: str) -> str {
+    let canonical = join_canonical_url(meta.base_url, meta.canonical_path)
+    let theme_css = bloodui.themes.emit_theme_css(meta.preset)
+    let js = render_progressive_js()
+    let cap = 2048u64 + theme_css.len() + js.len() + nav_html.len() + body_html.len() + footer_html.len()
+    let out = std.bytes.Bytes.with_capacity(cap)
+    out.push_str("<!DOCTYPE html>\n<html lang=\"en\" data-theme=\"")
+    out.push_str(theme_mode_attr(meta.default_mode))
+    out.push_str("\">\n<head>\n")
+    push_head_meta(mut out, meta, canonical)
+    out.push_str("<style>\n")
+    out.push_str(theme_css)
+    out.push_str("</style>\n</head>\n<body>\n")
+    out.push_str("<a class=\"bui-skip\" href=\"#bui-main\">Skip to main content</a>\n")
+    out.push_str(nav_html)
+    out.push_str("\n<main id=\"bui-main\" tabindex=\"-1\">\n")
+    out.push_str(body_html)
+    out.push_str("\n</main>\n")
+    out.push_str(footer_html)
+    out.push_str("\n<script>")
+    out.push_str(js)
+    out.push_str("</script>\n</body>\n</html>\n")
+    bytes_to_str(move out)
+}

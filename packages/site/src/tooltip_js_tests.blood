@@ -1,0 +1,19 @@
+namespace bloodui.site
+
+test "progressive JS dismisses tooltips on Escape and re-arms on the next hover or focus, within 3 KB" {
+    let js = render_progressive_js()
+    assert progressive_js_byte_len() < 3072u64
+    assert js.contains("W='[data-bui-tooltip]',Y='data-bui-esc'")
+    assert js.contains(":is(:hover,:focus-within):not(")
+    assert js.contains("a.forEach(w=>sa(w,Y,1));e.preventDefault();return}qa(d,G)")
+    assert js.contains("on('focusin',ut);on('mouseover',ut);")
+    assert js.contains("!w.contains(e.relatedTarget)&&w.removeAttribute(Y)")
+}
+
+test "small screens collapse navigation only with the runtime and keep desktop links available" {
+    let css = bloodui.themes.emit_component_css()
+    assert css.contains(":root:not(.bui-js) .bui-nav-toggle")
+    assert css.contains(".bui-js .bui-nav-toggle[aria-expanded=\"false\"] + .bui-nav")
+    assert render_progressive_js().contains("classList.add('bui-js')")
+    assert render_progressive_js().contains("!b.hasAttribute('data-bui-nav-toggle')")
+}

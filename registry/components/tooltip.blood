@@ -1,0 +1,196 @@
+namespace {{NAMESPACE}}
+
+/// Configuration properties for `render_tooltip`.
+@derive(Eq, Show)
+pub struct TooltipProps {
+    /// Bubble element id; sanitized with `sanitize_id`. Supply unique ids when reusing the same hint.
+    /// When empty, a stable id is derived from `text`.
+    pub id: str = ""
+    /// Plain-text hint shown in the bubble; always HTML-escaped. Empty text renders `trigger_html` alone.
+    pub text: str
+    /// Trusted, focusable trigger HTML (for example from `render_button`), never escaped.
+    /// Existing lowercase, quoted ARIA references on the trigger are preserved.
+    /// Its first start tag receives `aria-describedby` (or `aria-labelledby`) pointing at the bubble; text-only
+    /// content is wrapped in a focusable `<span>` so keyboard and touch users can reveal the hint.
+    pub trigger_html: str
+    /// Preferred side and alignment, shared with the popover engine (`placement_attr`).
+    pub placement: PopoverPlacement = .TopCenter
+    /// Set for icon-only triggers: the tooltip text becomes the accessible name via `aria-labelledby`.
+    pub label_trigger: bool = false
+}
+
+priv fn is_ascii_space(b: u8) -> bool {
+    b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 || b == 12u8
+}
+
+priv fn is_ascii_alpha(b: u8) -> bool {
+    (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8)
+}
+
+priv fn is_tag_name_byte(b: u8) -> bool {
+    is_ascii_alpha(b) || (b >= 48u8 && b <= 57u8) || b == 45u8
+}
+
+/// Returns the byte offset just past the first start-tag name in `raw`, or 0 when `raw` does not open with an element.
+priv fn first_tag_name_end(raw: [u8]) -> u64 {
+    let n = raw.len()
+    let i: u64 = 0u64
+    while i < n && is_ascii_space(raw[i]) {
+        i = i + 1u64
+    }
+    if i + 1u64 >= n || raw[i] != 60u8 || !is_ascii_alpha(raw[i + 1u64]) {
+        return 0u64
+    }
+    let j = i + 2u64
+    while j < n && is_tag_name_byte(raw[j]) {
+        j = j + 1u64
+    }
+    j
+}
+
+/// Bubble id resolved once per render: `hash` backs the empty-id fallback, `clean` skips re-sanitizing.
+@derive(Copy)
+priv struct TipId {
+    hash: u64
+    clean: bool
+}
+
+/// FNV-1a (32-bit) of `text`, used for the stable `bui-tip-<n>` fallback id.
+priv fn tip_text_hash(text: str) -> u64 {
+    let raw: [u8] = text
+    let h: u64 = 2166136261u64
+    let i: u64 = 0u64
+    while i < raw.len() {
+        h = ((h ^ raw[i].to_u64()) * 16777619u64) & 4294967295u64
+        i = i + 1u64
+    }
+    h
+}
+
+priv fn resolve_tip_id(props: TooltipProps) -> TipId {
+    if props.id.is_empty() {
+        return TipId { hash: tip_text_hash(props.text), clean: false }
+    }
+    TipId { hash: 0u64, clean: esc_all_id_bytes(props.id) }
+}
+
+priv fn push_tooltip_id(mut out: std.bytes.Bytes, props: TooltipProps, tid: TipId) {
+    if props.id.is_empty() {
+        out.push_str("bui-tip-")
+        out.push_u64(tid.hash)
+    } else if tid.clean {
+        out.push_str(props.id)
+    } else {
+        push_sanitized_id(mut out, props.id)
+    }
+}
+
+priv fn push_aria_ref(mut out: std.bytes.Bytes, props: TooltipProps, tid: TipId) {
+    out.push_str(if props.label_trigger { " aria-labelledby=\"" } else { " aria-describedby=\"" })
+    push_tooltip_id(mut out, props, tid)
+    out.push_str("\"")
+}
+
+priv fn tip_skip_spaces(raw: [u8], start: u64) -> u64 {
+    let i = start
+    while i < raw.len() && is_ascii_space(raw[i]) {
+        i = i + 1u64
+    }
+    i
+}
+
+priv fn tip_ref_value(html: str, offset: u64, name: str) -> u64 {
+    let raw: [u8] = html
+    let end = offset + name.len()
+    if end >= raw.len() || !esc_starts_with_icase(raw[offset..end], name) {
+        return 0u64
+    }
+    let eq = tip_skip_spaces(raw, end)
+    if eq >= raw.len() || raw[eq] != 61u8 {
+        return 0u64
+    }
+    let quote = tip_skip_spaces(raw, eq + 1u64)
+    if quote < raw.len() && (raw[quote] == 34u8 || raw[quote] == 39u8) {
+        return quote + 1u64
+    }
+    0u64
+}
+
+/// Search only the trigger start tag, skipping quoted values and all child elements.
+priv fn existing_tip_ref(html: str, cut: u64, name: str) -> u64 {
+    if !html.contains(name) {
+        return 0u64
+    }
+    let raw: [u8] = html
+    let i = cut
+    let quote: u8 = 0u8
+    while i < raw.len() {
+        let b = raw[i]
+        if quote != 0u8 {
+            if b == quote {
+                quote = 0u8
+            }
+        } else if b == 62u8 {
+            return 0u64
+        } else if b == 34u8 || b == 39u8 {
+            quote = b
+        } else if is_ascii_space(b) {
+            let pos = tip_ref_value(html, i + 1u64, name)
+            if pos != 0u64 {
+                return pos
+            }
+        }
+        i = i + 1u64
+    }
+    0u64
+}
+
+priv fn push_tooltip_trigger(mut out: std.bytes.Bytes, props: TooltipProps, tid: TipId) {
+    let raw: [u8] = props.trigger_html
+    let cut = first_tag_name_end(raw)
+    if cut == 0u64 {
+        out.push_str("<span class=\"bui-tooltip-trigger\" tabindex=\"0\"")
+        push_aria_ref(mut out, props, tid)
+        out.push_str(">")
+        out.push_str(props.trigger_html)
+        out.push_str("</span>")
+        return
+    }
+    let name = if props.label_trigger { "aria-labelledby" } else { "aria-describedby" }
+    let existing = existing_tip_ref(props.trigger_html, cut, name)
+    if existing != 0u64 {
+        out.push_bytes(raw[0u64..existing])
+        push_tooltip_id(mut out, props, tid)
+        out.push_str(" ")
+        out.push_bytes(raw[existing..raw.len()])
+        return
+    }
+    out.push_bytes(raw[0u64..cut])
+    push_aria_ref(mut out, props, tid)
+    out.push_bytes(raw[cut..raw.len()])
+}
+
+/// Renders a CSS-only tooltip: the trigger plus a `role="tooltip"` bubble shown on hover and focus.
+/// Returns `trigger_html` unchanged when `text` is empty, and `""` when `trigger_html` is empty.
+pub fn render_tooltip(props: TooltipProps) -> str {
+    if props.trigger_html.is_empty() {
+        return ""
+    }
+    if props.text.is_empty() {
+        return props.trigger_html.clone()
+    }
+    let pattr = placement_attr(props.placement)
+    let tid = resolve_tip_id(props)
+    let cap = 256u64 + props.trigger_html.len() + props.text.len() + props.id.len() * 2u64
+    let out = std.bytes.Bytes.with_capacity(cap)
+    out.push_str("<span class=\"bui-tooltip\" data-bui-tooltip>")
+    push_tooltip_trigger(mut out, props, tid)
+    out.push_str("<span class=\"bui-tooltip-bubble\" role=\"tooltip\" id=\"")
+    push_tooltip_id(mut out, props, tid)
+    out.push_str("\" data-placement=\"")
+    out.push_str(pattr)
+    out.push_str("\">")
+    push_escaped_html(mut out, props.text)
+    out.push_str("</span></span>")
+    bui_bytes_to_str(move out)
+}

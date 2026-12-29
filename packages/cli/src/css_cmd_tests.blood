@@ -1,0 +1,126 @@
+namespace bloodui.cli
+
+test "css command help and preset listing expose all 7 presets" {
+    provide { std.sys.Host } {
+        let (hc1, ho1, he1) = run_cli(["css", "--help"])
+        assert hc1 == 0u8 && he1.is_empty()
+        assert ho1.contains("bloodui css")
+        assert ho1.contains(ALL_PRESETS_LIST)
+        assert ho1.contains("--prefix bui")
+        assert ho1.contains("--vars-only")
+        assert ho1.contains("--out <file.css>")
+
+        let (hc2, ho2, he2) = run_cli(["css", "-h"])
+        assert hc2 == 0u8 && he2.is_empty() && ho2 == ho1
+
+        let main_help = help_text()
+        assert main_help.contains("bloodui css")
+        assert main_help.contains(ALL_PRESETS_LIST)
+    }
+}
+
+test "css command prints raw CSS to stdout and supports --vars-only, --prefix, and --json" {
+    provide { std.sys.Host } {
+        // Default: paper, bui, full bundle
+        let (c1, o1, e1) = run_cli(["css"])
+        assert c1 == 0u8 && e1.is_empty()
+        assert o1 == bloodui.themes.PAPER_CSS_BUNDLE
+
+        // Preset + vars-only
+        let (c2, o2, e2) = run_cli(["css", "--preset", "obsidian", "--vars-only"])
+        assert c2 == 0u8 && e2.is_empty()
+        assert o2 == bloodui.themes.emit_preset_vars_css(.Obsidian)
+        assert !o2.contains(".bui-btn")
+
+        // Custom prefix
+        let (c3, o3, e3) = run_cli(["css", "--preset", "cobalt", "--prefix", "bu"])
+        assert c3 == 0u8 && e3.is_empty()
+        assert o3 == bloodui.themes.emit_static_css_bundle(.Cobalt, "bu", false)
+        assert o3.contains("--bu-bg:")
+        assert o3.contains("var(--bu-bg)")
+        assert !o3.contains("--bui-")
+
+        // --json without --out returns structured JSON including css
+        let (c4, o4, e4) = run_cli(["css", "--preset", "TERRACOTTA", "--prefix", "gz", "--vars-only", "--json"])
+        assert c4 == 0u8 && e4.is_empty()
+        let rep = try { std.json.decode<CssStdoutReport>(o4)? } catch { std.json.Bad { .. } => CssStdoutReport { preset: "", prefix: "", vars_only: false, bytes: 0u64, css: "" } }
+        assert rep.preset == "terracotta"
+        assert rep.prefix == "gz"
+        assert rep.vars_only
+        assert rep.bytes == rep.css.len()
+        assert rep.css == bloodui.themes.emit_static_css_bundle(.Terracotta, "gz", true)
+    }
+}
+
+test "css command --out creates parent dirs, writes bundle, and skips rewrite when byte-identical" {
+    provide { std.sys.Host } {
+        let root = test_temp_dir("css-out")
+        defer cleanup_dir(root)
+        let out_file = std.path.join(root, "web/assets/bloodui.css")
+
+        // First write creates nested dirs and reports unchanged: false
+        let (c1, o1, e1) = run_cli(["css", "--preset", "obsidian", "--out", out_file.clone()])
+        assert c1 == 0u8 && e1.is_empty()
+        let r1 = try { std.json.decode<CssWriteReport>(o1)? } catch { std.json.Bad { .. } => CssWriteReport { out: "", preset: "", prefix: "", vars_only: false, bytes: 0u64, unchanged: true } }
+        assert r1.out == out_file
+        assert r1.preset == "obsidian"
+        assert r1.prefix == "bui"
+        assert !r1.vars_only
+        assert r1.bytes == bloodui.themes.OBSIDIAN_CSS_BUNDLE.len()
+        assert !r1.unchanged
+
+        let on_disk = try { std.sys.Fs.read_text(out_file)? } catch { _ => "" }
+        assert on_disk == bloodui.themes.OBSIDIAN_CSS_BUNDLE
+        let inode_before = std.sys.Fs.stat(out_file)?.inode
+
+        // Second identical run skips disk write (unchanged: true, inode preserved)
+        let (c2, o2, e2) = run_cli(["css", "--preset", "obsidian", "--out", out_file.clone()])
+        assert c2 == 0u8 && e2.is_empty()
+        let r2 = try { std.json.decode<CssWriteReport>(o2)? } catch { std.json.Bad { .. } => CssWriteReport { out: "", preset: "", prefix: "", vars_only: false, bytes: 0u64, unchanged: false } }
+        assert r2.unchanged
+        assert r2.bytes == r1.bytes
+        assert std.sys.Fs.stat(out_file)?.inode == inode_before
+
+        // Switching preset/prefix/vars-only rewrites file and reports unchanged: false
+        let (c3, o3, e3) = run_cli(["css", "--preset", "amber", "--prefix", "bu", "--vars-only", "--out", out_file.clone()])
+        assert c3 == 0u8 && e3.is_empty()
+        let r3 = try { std.json.decode<CssWriteReport>(o3)? } catch { std.json.Bad { .. } => CssWriteReport { out: "", preset: "", prefix: "", vars_only: false, bytes: 0u64, unchanged: true } }
+        assert !r3.unchanged
+        assert r3.preset == "amber"
+        assert r3.prefix == "bu"
+        assert r3.vars_only
+        let updated = try { std.sys.Fs.read_text(out_file)? } catch { _ => "" }
+        assert updated == bloodui.themes.emit_static_css_bundle(.Amber, "bu", true)
+    }
+}
+
+test "css command strictly rejects invalid --preset, --prefix, missing values, and unknown flags with exit 2" {
+    provide { std.sys.Host } {
+        let (c1, o1, e1) = run_cli(["css", "--preset", "bogus"])
+        assert c1 == 2u8 && o1.is_empty()
+        assert e1.contains("unknown preset 'bogus'")
+        assert e1.contains(ALL_PRESETS_LIST)
+
+        let bad_prefixes: Vec<str> = ["", "1bad", "-bad", "UPPER", "bad_prefix", "bad;css", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
+        for bp in bad_prefixes {
+            let (cp, op, ep) = run_cli(["css", "--prefix", bp.clone()])
+            assert cp == 2u8 && op.is_empty()
+            assert ep.contains("invalid --prefix")
+        }
+
+        let (c2, _, e2) = run_cli(["css", "--preset"])
+        assert c2 == 2u8 && e2.contains("missing value for '--preset'")
+
+        let (c3, _, e3) = run_cli(["css", "--prefix"])
+        assert c3 == 2u8 && e3.contains("missing value for '--prefix'")
+
+        let (c4, _, e4) = run_cli(["css", "--out"])
+        assert c4 == 2u8 && e4.contains("missing value for '--out'")
+
+        let (c5, _, e5) = run_cli(["css", "--out", ""])
+        assert c5 == 2u8 && e5.contains("non-empty file path")
+
+        let (c6, _, e6) = run_cli(["css", "--unknown-flag"])
+        assert c6 == 2u8 && e6.contains("unexpected argument '--unknown-flag'")
+    }
+}

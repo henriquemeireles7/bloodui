@@ -1,0 +1,198 @@
+namespace bloodui.core
+
+priv const XSS: str = "\"><script>alert(1)</script>"
+
+priv fn count_checked(html: str) -> u64 {
+    let raw: [u8] = html
+    let pat: [u8] = " checked"
+    let n: u64 = 0u64
+    let i: u64 = 0u64
+    while i + pat.len() <= raw.len() {
+        if raw[i..i + pat.len()] == pat {
+            n = n + 1u64
+        }
+        i = i + 1u64
+    }
+    n
+}
+
+test "render_checkbox wires native input, visible label for, and default value" {
+    let html = render_checkbox(CheckboxProps { id: "terms", label: "Accept terms" })
+    assert html == "<div class=\"bui-field bui-choice-field\"><div class=\"bui-checkbox\"><input id=\"terms\" name=\"terms\" type=\"checkbox\" class=\"bui-checkbox-input\" value=\"on\"/><label class=\"bui-choice-label\" for=\"terms\">Accept terms</label></div></div>"
+    assert !html.contains("aria-describedby")
+    assert !html.contains("aria-invalid")
+    assert !html.contains("aria-checked")
+
+    let on = render_checkbox(CheckboxProps { id: "news", name: "prefs[]", value: "news", label: "News", checked: true, required: true })
+    assert on.contains(" name=\"prefs[]\" type=\"checkbox\"")
+    assert on.contains(" value=\"news\" checked required/>")
+}
+
+test "render_checkbox wires aria-invalid and aria-describedby ids that match hint and error ids" {
+    let html = render_checkbox(CheckboxProps { id: "tos", label: "Terms", hint: "Required to continue.", error: "Please accept." })
+    assert html.contains(" aria-invalid=\"true\" aria-describedby=\"tos-hint tos-error\"/>")
+    assert html.contains("<p id=\"tos-hint\" class=\"bui-hint\">Required to continue.</p>")
+    assert html.contains("<p id=\"tos-error\" class=\"bui-error\" role=\"alert\">Please accept.</p>")
+
+    let hint_only = render_checkbox(CheckboxProps { id: "h", label: "H", hint: "Hint" })
+    assert hint_only.contains(" aria-describedby=\"h-hint\"/>")
+    assert !hint_only.contains("aria-invalid")
+
+    let err_only = render_checkbox(CheckboxProps { id: "e", label: "E", error: "Bad" })
+    assert err_only.contains(" aria-invalid=\"true\" aria-describedby=\"e-error\"/>")
+    assert !err_only.contains("e-hint")
+}
+
+test "render_checkbox indeterminate renders mixed state and overrides checked; disabled is native" {
+    let mixed = render_checkbox(CheckboxProps { id: "all", label: "Select all", indeterminate: true, checked: true })
+    assert mixed.contains(" data-indeterminate=\"true\" aria-checked=\"mixed\"")
+    assert !mixed.contains(" checked")
+
+    let off = render_checkbox(CheckboxProps { id: "x", label: "Locked", disabled: true, checked: true })
+    assert off.contains(" checked disabled/>")
+    assert !off.contains("data-indeterminate")
+}
+
+test "render_switch exposes role=switch with aria-checked matching the native checked state" {
+    let off = render_switch(SwitchProps { id: "wifi", label: "Wi-Fi" })
+    assert off == "<div class=\"bui-field bui-choice-field\"><div class=\"bui-switch\"><input id=\"wifi\" name=\"wifi\" type=\"checkbox\" class=\"bui-switch-input\" value=\"on\" role=\"switch\" aria-checked=\"false\"/><label class=\"bui-choice-label\" for=\"wifi\">Wi-Fi</label></div></div>"
+
+    let on = render_switch(SwitchProps { id: "dark", label: "Dark mode", checked: true, disabled: true, hint: "Follows system", error: "Unavailable" })
+    assert on.contains(" role=\"switch\" aria-checked=\"true\" checked disabled aria-invalid=\"true\" aria-describedby=\"dark-hint dark-error\"/>")
+    assert on.contains("<p id=\"dark-hint\" class=\"bui-hint\">Follows system</p>")
+    assert on.contains("<p id=\"dark-error\" class=\"bui-error\" role=\"alert\">Unavailable</p>")
+    assert !on.contains("aria-checked=\"false\"")
+}
+
+test "render_radio_group renders fieldset radiogroup, legend, label for per option, and one checked" {
+    let html = render_radio_group(RadioGroupProps {
+        id: "ship",
+        name: "shipping",
+        label: "Shipping speed",
+        selected: "fast",
+        options: [
+            RadioOption { value: "std", label: "Standard" },
+            RadioOption { value: "fast", label: "Express", hint: "Arrives tomorrow" },
+            RadioOption { value: "pickup", label: "Pickup", disabled: true },
+        ],
+    })
+    assert html.starts_with("<fieldset id=\"ship\" class=\"bui-field bui-radio-group\" role=\"radiogroup\"><legend class=\"bui-label\">Shipping speed</legend><div class=\"bui-radio-options\">")
+    assert html.contains("<input id=\"ship-opt-0\" name=\"shipping\" type=\"radio\" class=\"bui-radio-input\" value=\"std\"/><label class=\"bui-choice-label\" for=\"ship-opt-0\">Standard</label>")
+    assert html.contains("<input id=\"ship-opt-1\" name=\"shipping\" type=\"radio\" class=\"bui-radio-input\" value=\"fast\" aria-describedby=\"ship-opt-1-hint\" checked/>")
+    assert html.contains("<span id=\"ship-opt-1-hint\" class=\"bui-hint bui-choice-hint\">Arrives tomorrow</span>")
+    assert html.contains("value=\"pickup\" disabled/>")
+    assert html.ends_with("</div></fieldset>")
+    assert count_checked(html) == 1u64
+}
+
+test "render_radio_group wires group-level required, disabled, aria-invalid, and describedby ids" {
+    let html = render_radio_group(RadioGroupProps {
+        id: "plan",
+        label: "Plan",
+        required: true,
+        disabled: true,
+        hint: "Pick one",
+        error: "A plan is required",
+        options: [RadioOption { value: "a", label: "A" }, RadioOption { value: "b", label: "B" }],
+    })
+    assert html.contains("role=\"radiogroup\" aria-required=\"true\" disabled aria-invalid=\"true\" aria-describedby=\"plan-hint plan-error\">")
+    assert html.contains("<p id=\"plan-hint\" class=\"bui-hint\">Pick one</p><p id=\"plan-error\" class=\"bui-error\" role=\"alert\">A plan is required</p></fieldset>")
+    assert html.contains("name=\"plan\" type=\"radio\" class=\"bui-radio-input\" value=\"a\" required/>")
+    assert !html.contains(" checked")
+}
+
+test "render_radio_group edge states: empty options, no selection, duplicate values, missing id" {
+    let empty = render_radio_group(RadioGroupProps { label: "Nothing" })
+    assert empty == "<fieldset id=\"bui-id\" class=\"bui-field bui-radio-group\" role=\"radiogroup\"><legend class=\"bui-label\">Nothing</legend><div class=\"bui-radio-options\"></div></fieldset>"
+
+    let blank_value = render_radio_group(RadioGroupProps { id: "g", options: [RadioOption { value: "", label: "None" }] })
+    assert !blank_value.contains(" checked")
+
+    let dup = render_radio_group(RadioGroupProps {
+        id: "d",
+        selected: "same",
+        options: [RadioOption { value: "same", label: "One" }, RadioOption { value: "same", label: "Two" }],
+    })
+    assert dup.contains("id=\"d-opt-0\"")
+    assert dup.contains("id=\"d-opt-1\"")
+    assert count_checked(dup) == 1u64
+    assert dup.contains("value=\"same\" checked/><label class=\"bui-choice-label\" for=\"d-opt-0\">One</label>")
+
+    let messy_id = render_radio_group(RadioGroupProps { id: "a b\"><x", options: [RadioOption { value: "v", label: "V" }] })
+    assert messy_id.contains("<fieldset id=\"abx\"")
+    assert messy_id.contains("id=\"abx-opt-0\"")
+}
+
+test "choices escape label, hint, error, value, and name against HTML and attribute injection" {
+    let cb = render_checkbox(CheckboxProps { id: "<img src=x onerror=alert(1)>", name: XSS, value: XSS, label: XSS, hint: XSS, error: XSS })
+    assert !cb.contains("<script")
+    assert !cb.contains("<img")
+    assert cb.contains("<input id=\"imgsrcxonerroralert1\" name=\"&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;\"")
+    assert cb.contains(" value=\"&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;\"")
+    assert cb.contains("for=\"imgsrcxonerroralert1\">&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;</label>")
+
+    let sw = render_switch(SwitchProps { id: "s", name: "a`b' c", value: "`x`", label: "<b>Bold</b>", hint: "<i>h</i>", error: "<u>e</u>" })
+    assert sw.contains(" name=\"a&#96;b&#39; c\"")
+    assert sw.contains(" value=\"&#96;x&#96;\"")
+    assert sw.contains(">&lt;b&gt;Bold&lt;/b&gt;</label>")
+    assert sw.contains(">&lt;i&gt;h&lt;/i&gt;</p>")
+    assert sw.contains(">&lt;u&gt;e&lt;/u&gt;</p>")
+
+    let rg = render_radio_group(RadioGroupProps {
+        id: "r",
+        name: XSS,
+        label: XSS,
+        hint: XSS,
+        error: XSS,
+        selected: XSS,
+        options: [RadioOption { value: XSS, label: XSS, hint: XSS }],
+    })
+    assert !rg.contains("<script")
+    assert rg.contains("<legend class=\"bui-label\">&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;</legend>")
+    assert rg.contains(" value=\"&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;\" aria-describedby=\"r-opt-0-hint\" checked/>")
+}
+
+priv fn bench_group_props() -> RadioGroupProps {
+    let opts: Vec<RadioOption> = []
+    let k: u64 = 0u64
+    while k < 50u64 {
+        opts.push(RadioOption {
+            value: "region-${k}",
+            label: "Ship to region #${k} & nearby hubs",
+            hint: if k % 5u64 == 0u64 { "Arrives in 2-3 business days" } else { "" },
+            disabled: k % 7u64 == 6u64,
+        })
+        k = k + 1u64
+    }
+    RadioGroupProps {
+        id: "ship-region",
+        name: "shipping[region]",
+        label: "Shipping region",
+        selected: "region-25",
+        options: opts,
+        hint: "Pick the closest hub.",
+        error: "Choose a region to continue.",
+        required: true,
+    }
+}
+
+/// Micro benchmark: radio group with 50 options (run with `blood bench packages/core/src/choices_tests.blood`).
+pub fn bench_render_radio_group_50(mut b: std.perf.Bencher) -> u64 {
+    let props = bench_group_props()
+    let acc: u64 = 0u64
+    while b.step() {
+        acc = acc + render_radio_group(props).len()
+    }
+    acc
+}
+
+/// Micro benchmark: checkbox + switch with hint and error wiring.
+pub fn bench_render_toggles(mut b: std.perf.Bencher) -> u64 {
+    let cb = CheckboxProps { id: "tos", label: "I accept the <terms> & privacy policy", hint: "Required", error: "Please accept", required: true }
+    let sw = SwitchProps { id: "alerts", label: "Email alerts", checked: true, hint: "Weekly digest" }
+    let acc: u64 = 0u64
+    while b.step() {
+        acc = acc + render_checkbox(cb).len() + render_switch(sw).len()
+    }
+    acc
+}

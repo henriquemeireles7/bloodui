@@ -1,0 +1,252 @@
+namespace {{NAMESPACE}}
+
+/// Completion state for a single step in `bui-onboard`.
+@derive(Copy, Eq, Show)
+pub enum OnboardStepState {
+    Pending,
+    Current,
+    Done,
+}
+
+/// Single step item inside `OnboardProps`.
+@derive(Eq, Show)
+pub struct OnboardStep {
+    pub id: str = ""
+    pub title: str
+    pub description: str = ""
+    pub state: OnboardStepState = .Pending
+    pub action_label: str = ""
+    pub action_href: str = ""
+}
+
+/// Configuration properties for `render_onboard` (`bui-onboard` First-Run Onboarding Stepper + Demo Banner).
+@derive(Eq, Show)
+pub struct OnboardProps {
+    pub id: str = "bui-onboard"
+    pub heading: str = "Get started in 3 steps"
+    pub heading_level: HeadingLevel = .H2
+    pub subtitle: str = ""
+    pub demo_mode: bool = true
+    pub demo_banner_label: str = "Demo workspace"
+    pub demo_banner_message: str = "Exploring deterministic sample data locally with zero external accounts."
+    pub reset_demo_label: str = "Reset demo"
+    pub reset_demo_href: str = ""
+    pub start_blank_label: str = "Start blank"
+    pub start_blank_href: str = ""
+    pub dismissible: bool = true
+    pub dismissed: bool = false
+    pub dismiss_label: str = "Dismiss onboarding"
+    pub steps: Vec<OnboardStep> = []
+}
+
+/// Returns the canonical 3-step first-run onboarding flow so apps never boot into an empty screen.
+pub fn default_onboard_steps() -> Vec<OnboardStep> {
+    [
+        OnboardStep {
+            id: "sample",
+            title: "Try sample workspace",
+            description: "Explore preloaded records safely in local demo mode.",
+            state: .Done,
+        },
+        OnboardStep {
+            id: "connect",
+            title: "Connect your data or stay local",
+            description: "Keep everything local-first or wire your tools when ready.",
+            state: .Current,
+        },
+        OnboardStep {
+            id: "action",
+            title: "Complete 1 real action",
+            description: "Run one end-to-end action and verify live output.",
+            state: .Pending,
+        },
+    ]
+}
+
+priv fn onboard_state_attr(state: OnboardStepState) -> str {
+    match state {
+        .Pending => "pending"
+        .Current => "current"
+        .Done => "done"
+    }
+}
+
+priv fn onboard_state_label(state: OnboardStepState) -> str {
+    match state {
+        .Pending => "Up next"
+        .Current => "Current"
+        .Done => "Done"
+    }
+}
+
+priv fn onboard_state_tone(state: OnboardStepState) -> str {
+    match state {
+        .Pending => "neutral"
+        .Current => "accent"
+        .Done => "success"
+    }
+}
+
+priv fn push_onboard_action(
+    mut out: std.bytes.Bytes,
+    label: str,
+    href: str,
+    btn_class: str,
+    action_key: str,
+) {
+    if label.is_empty() {
+        return
+    }
+    if !href.is_empty() {
+        let safe_href = sanitize_url(href)
+        out.push_str("<a class=\"")
+        out.push_str(btn_class)
+        out.push_str("\" href=\"")
+        push_escaped_attr(mut out, safe_href)
+        out.push_str("\" data-bui-onboard-action=\"")
+        out.push_str(action_key)
+        out.push_str("\">")
+        push_escaped_html(mut out, label)
+        out.push_str("</a>")
+    } else {
+        out.push_str("<button type=\"button\" class=\"")
+        out.push_str(btn_class)
+        out.push_str("\" data-bui-onboard-action=\"")
+        out.push_str(action_key)
+        out.push_str("\">")
+        push_escaped_html(mut out, label)
+        out.push_str("</button>")
+    }
+}
+
+priv fn push_onboard_demo_banner(mut out: std.bytes.Bytes, props: OnboardProps) {
+    if !props.demo_mode {
+        return
+    }
+    let badge_lbl = if props.demo_banner_label.is_empty() { "Demo workspace" } else { props.demo_banner_label }
+    out.push_str("<div class=\"bui-onboard-banner\" role=\"status\" aria-live=\"polite\" data-bui-demo-banner><div class=\"bui-onboard-banner-copy\"><span class=\"bui-badge\" data-tone=\"accent\">")
+    push_escaped_html(mut out, badge_lbl)
+    out.push_str("</span>")
+    if !props.demo_banner_message.is_empty() {
+        out.push_str("<p class=\"bui-onboard-banner-msg\">")
+        push_escaped_html(mut out, props.demo_banner_message)
+        out.push_str("</p>")
+    }
+    out.push_str("</div>")
+    let has_reset = !props.reset_demo_label.is_empty()
+    let has_blank = !props.start_blank_label.is_empty()
+    if has_reset || has_blank {
+        out.push_str("<div class=\"bui-onboard-banner-actions\">")
+        push_onboard_action(mut out, props.reset_demo_label, props.reset_demo_href, "bui-btn bui-btn--ghost bui-onboard-action", "reset-demo")
+        push_onboard_action(mut out, props.start_blank_label, props.start_blank_href, "bui-btn bui-btn--secondary bui-onboard-action", "start-blank")
+        out.push_str("</div>")
+    }
+    out.push_str("</div>")
+}
+
+priv fn push_onboard_step(mut out: std.bytes.Bytes, sid: str, step: OnboardStep, idx: u64) {
+    let step_num = idx + 1u64
+    out.push_str("<li class=\"bui-onboard-step\" data-state=\"")
+    out.push_str(onboard_state_attr(step.state))
+    out.push_str("\"")
+    if !step.id.is_empty() {
+        out.push_str(" id=\"")
+        out.push_str(sid)
+        out.push_str("-step-")
+        push_sanitized_id(mut out, step.id)
+        out.push_str("\"")
+    }
+    if step.state == .Current {
+        out.push_str(" aria-current=\"step\"")
+    }
+    out.push_str("><span class=\"bui-onboard-index\" aria-hidden=\"true\">")
+    if step.state == .Done {
+        out.push_str("&#10003;")
+    } else {
+        out.push_u64(step_num)
+    }
+    out.push_str("</span><div class=\"bui-onboard-step-body\"><div class=\"bui-onboard-step-head\"><strong class=\"bui-onboard-step-title\">")
+    push_escaped_html(mut out, step.title)
+    out.push_str("</strong><span class=\"bui-badge\" data-tone=\"")
+    out.push_str(onboard_state_tone(step.state))
+    out.push_str("\">")
+    out.push_str(onboard_state_label(step.state))
+    out.push_str("</span></div>")
+    if !step.description.is_empty() {
+        out.push_str("<p class=\"bui-onboard-step-desc\">")
+        push_escaped_html(mut out, step.description)
+        out.push_str("</p>")
+    }
+    if !step.action_label.is_empty() {
+        out.push_str("<div class=\"bui-onboard-step-action\">")
+        let cta_cls = if step.state == .Current { "bui-btn bui-btn--primary bui-onboard-step-cta" } else { "bui-btn bui-btn--ghost bui-onboard-step-cta" }
+        push_onboard_action(mut out, step.action_label, step.action_href, cta_cls, "step")
+        out.push_str("</div>")
+    }
+    out.push_str("</div></li>")
+}
+
+/// Renders the shared WCAG 2.2 AA First-Run Onboarding Stepper + Demo Banner (`bui-onboard`).
+/// Falls back to `default_onboard_steps()` when `props.steps` is empty so apps never show an empty shell.
+pub fn render_onboard(props: OnboardProps) -> str {
+    let sid = sanitize_id(if props.id.is_empty() { "bui-onboard" } else { props.id })
+    let htag = heading_tag(props.heading_level)
+    let heading = if props.heading.is_empty() { "Get started in 3 steps" } else { props.heading }
+    let dismiss_lbl = if props.dismiss_label.is_empty() { "Dismiss onboarding" } else { props.dismiss_label }
+    let steps = if props.steps.len() == 0u64 { default_onboard_steps() } else { props.steps.clone() }
+    let done_count: u64 = 0u64
+    let i: u64 = 0u64
+    while i < steps.len() {
+        if steps[i].state == .Done {
+            done_count = done_count + 1u64
+        }
+        i = i + 1u64
+    }
+    let out = std.bytes.Bytes.with_capacity(768u64 + heading.len() + props.subtitle.len() + steps.len() * 256u64)
+    out.push_str("<section class=\"bui-onboard\" id=\"")
+    out.push_str(sid)
+    out.push_str("\" role=\"region\" aria-labelledby=\"")
+    out.push_str(sid)
+    out.push_str("-title\" data-bui-onboard data-demo=\"")
+    out.push_str(if props.demo_mode { "true" } else { "false" })
+    out.push_str("\"")
+    if props.dismissed {
+        out.push_str(" data-dismissed=\"true\" hidden")
+    }
+    out.push_str(">")
+    push_onboard_demo_banner(mut out, props)
+    out.push_str("<div class=\"bui-onboard-header\"><div class=\"bui-onboard-heading\"><")
+    out.push_str(htag)
+    out.push_str(" id=\"")
+    out.push_str(sid)
+    out.push_str("-title\" class=\"bui-onboard-title\">")
+    push_escaped_html(mut out, heading)
+    out.push_str("</")
+    out.push_str(htag)
+    out.push_str(">")
+    if !props.subtitle.is_empty() {
+        out.push_str("<p class=\"bui-onboard-subtitle\">")
+        push_escaped_html(mut out, props.subtitle)
+        out.push_str("</p>")
+    }
+    out.push_str("</div><div class=\"bui-onboard-meta\"><span class=\"bui-badge bui-onboard-progress\" data-tone=\"neutral\" aria-live=\"polite\">")
+    out.push_u64(done_count)
+    out.push_str(" of ")
+    out.push_u64(steps.len())
+    out.push_str(" complete</span>")
+    if props.dismissible {
+        out.push_str("<button type=\"button\" class=\"bui-btn bui-btn--ghost bui-onboard-dismiss\" data-bui-onboard-dismiss data-bui-close aria-label=\"")
+        push_escaped_attr(mut out, dismiss_lbl)
+        out.push_str("\" aria-controls=\"")
+        out.push_str(sid)
+        out.push_str("\">Dismiss</button>")
+    }
+    out.push_str("</div></div><ol class=\"bui-onboard-steps\" aria-label=\"Onboarding steps\">")
+    let j: u64 = 0u64
+    while j < steps.len() {
+        push_onboard_step(mut out, sid, steps[j], j)
+        j = j + 1u64
+    }
+    out.push_str("</ol></section>")
+    bui_bytes_to_str(move out)
+}

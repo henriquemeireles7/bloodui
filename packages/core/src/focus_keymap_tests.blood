@@ -1,0 +1,271 @@
+namespace bloodui.core
+
+test "is_node_focusable skips empty id, disabled, hidden, and negative tab_index" {
+    assert is_node_focusable(FocusNode { id: "btn-1" })
+    assert is_node_focusable(FocusNode { id: "btn-2", tab_index: 2i32 })
+    assert !is_node_focusable(FocusNode { id: "" })
+    assert !is_node_focusable(FocusNode { id: "btn-dis", disabled: true })
+    assert !is_node_focusable(FocusNode { id: "btn-hid", hidden: true })
+    assert !is_node_focusable(FocusNode { id: "btn-neg", tab_index: -1i32 })
+}
+
+test "next_focus_id wraps when trap is true and clamps when trap is false" {
+    let nodes: Vec<FocusNode> = [
+        FocusNode { id: "a" },
+        FocusNode { id: "skip-dis", disabled: true },
+        FocusNode { id: "skip-hid", hidden: true },
+        FocusNode { id: "skip-neg", tab_index: -1i32 },
+        FocusNode { id: "" },
+        FocusNode { id: "b" },
+        FocusNode { id: "c" },
+    ]
+    let trapped = FocusRing { id: "dlg", nodes: nodes.clone(), trap: true }
+    assert next_focus_id(trapped.clone(), "a", .Next) == .Some("b")
+    assert next_focus_id(trapped.clone(), "b", .Next) == .Some("c")
+    assert next_focus_id(trapped.clone(), "c", .Next) == .Some("a")
+    assert next_focus_id(trapped.clone(), "a", .Prev) == .Some("c")
+    assert next_focus_id(trapped.clone(), "c", .Prev) == .Some("b")
+    assert next_focus_id(trapped.clone(), "b", .First) == .Some("a")
+    assert next_focus_id(trapped.clone(), "b", .Last) == .Some("c")
+
+    let clamped = FocusRing { id: "panel", nodes: nodes, trap: false }
+    assert next_focus_id(clamped.clone(), "c", .Next) == .Some("c")
+    assert next_focus_id(clamped.clone(), "a", .Prev) == .Some("a")
+    assert next_focus_id(clamped.clone(), "b", .Next) == .Some("c")
+    assert next_focus_id(clamped.clone(), "b", .Prev) == .Some("a")
+}
+
+test "next_focus_id handles missing/empty current_id and empty focusable rings" {
+    let ring = FocusRing {
+        id: "r",
+        nodes: [FocusNode { id: "first" }, FocusNode { id: "last" }],
+    }
+    assert next_focus_id(ring.clone(), "", .Next) == .Some("first")
+    assert next_focus_id(ring.clone(), "", .Prev) == .Some("last")
+    assert next_focus_id(ring.clone(), "missing", .Next) == .Some("first")
+    assert next_focus_id(ring.clone(), "missing", .Prev) == .Some("last")
+    assert next_focus_id(ring.clone(), "missing", .First) == .Some("first")
+    assert next_focus_id(ring.clone(), "missing", .Last) == .Some("last")
+
+    let unfocusable = FocusRing {
+        id: "empty",
+        nodes: [
+            FocusNode { id: "d", disabled: true },
+            FocusNode { id: "h", hidden: true },
+            FocusNode { id: "n", tab_index: -1i32 },
+        ],
+    }
+    assert next_focus_id(unfocusable.clone(), "d", .Next) == .None
+    assert next_focus_id(unfocusable.clone(), "d", .Prev) == .None
+    assert next_focus_id(unfocusable.clone(), "", .First) == .None
+    assert next_focus_id(unfocusable, "", .Last) == .None
+}
+
+test "focus_group_ids filters by group and focusability in order" {
+    let ring = FocusRing {
+        id: "toolbar",
+        nodes: [
+            FocusNode { id: "nav-1", group: "nav" },
+            FocusNode { id: "nav-dis", group: "nav", disabled: true },
+            FocusNode { id: "act-1", group: "actions" },
+            FocusNode { id: "nav-hid", group: "nav", hidden: true },
+            FocusNode { id: "nav-neg", group: "nav", tab_index: -1i32 },
+            FocusNode { id: "nav-2", group: "nav" },
+        ],
+    }
+    let nav_ids = focus_group_ids(ring.clone(), "nav")
+    assert nav_ids.len() == 2u64
+    assert nav_ids[0u64] == "nav-1"
+    assert nav_ids[1u64] == "nav-2"
+
+    let act_ids = focus_group_ids(ring.clone(), "actions")
+    assert act_ids.len() == 1u64
+    assert act_ids[0u64] == "act-1"
+
+    let none_ids = focus_group_ids(ring, "unknown")
+    assert none_ids.len() == 0u64
+}
+
+test "render_focus_scope_attrs sanitizes ids and emits optional restore_id" {
+    let basic = FocusRing { id: "modal-1", nodes: [], trap: true }
+    assert render_focus_scope_attrs(basic) == "data-bui-focus-scope=\"modal-1\" data-bui-focus-trap=\"true\""
+
+    let xss = FocusRing {
+        id: "dlg\" onclick=\"evil()",
+        nodes: [],
+        trap: false,
+        restore_id: "btn<script>1</script>",
+    }
+    let attrs = render_focus_scope_attrs(xss)
+    assert attrs == "data-bui-focus-scope=\"dlgonclickevil\" data-bui-focus-trap=\"false\" data-bui-focus-restore=\"btnscript1script\""
+    assert !attrs.contains("<script>")
+    assert !attrs.contains("onclick=")
+
+    let fallback = FocusRing { id: "!!!", nodes: [], trap: true, restore_id: "???" }
+    assert render_focus_scope_attrs(fallback) == "data-bui-focus-scope=\"bui-id\" data-bui-focus-trap=\"true\" data-bui-focus-restore=\"bui-id\""
+}
+
+test "normalize_key_name handles aliases, whitespace, and single ASCII letters" {
+    assert normalize_key_name("esc") == "Escape"
+    assert normalize_key_name("  ESCAPE ") == "Escape"
+    assert normalize_key_name(" ") == "Space"
+    assert normalize_key_name("space") == "Space"
+    assert normalize_key_name("SpaceBar") == "Space"
+    assert normalize_key_name("enter") == "Enter"
+    assert normalize_key_name("RETURN") == "Enter"
+    assert normalize_key_name("Tab") == "Tab"
+    assert normalize_key_name("arrowup") == "ArrowUp"
+    assert normalize_key_name("UP") == "ArrowUp"
+    assert normalize_key_name("arrowdown") == "ArrowDown"
+    assert normalize_key_name("down") == "ArrowDown"
+    assert normalize_key_name("arrowleft") == "ArrowLeft"
+    assert normalize_key_name("Left") == "ArrowLeft"
+    assert normalize_key_name("arrowright") == "ArrowRight"
+    assert normalize_key_name("RIGHT") == "ArrowRight"
+    assert normalize_key_name("backspace") == "Backspace"
+    assert normalize_key_name("Delete") == "Delete"
+    assert normalize_key_name("del") == "Delete"
+    assert normalize_key_name("HOME") == "Home"
+    assert normalize_key_name("end") == "End"
+    assert normalize_key_name("K") == "k"
+    assert normalize_key_name(" k ") == "k"
+    assert normalize_key_name("  F12  ") == "F12"
+    assert normalize_key_name("/") == "/"
+    assert normalize_key_name("") == ""
+    assert normalize_key_name("   ") == ""
+}
+
+test "key_combo_matches enforces exact modifiers and non-empty normalized key" {
+    let combo = KeyCombo { key: "K", ctrl: true, shift: true }
+    assert key_combo_matches(combo.clone(), KeyEvent { key: "k", ctrl: true, shift: true })
+    assert !key_combo_matches(combo.clone(), KeyEvent { key: "k", ctrl: true })
+    assert !key_combo_matches(combo.clone(), KeyEvent { key: "k", ctrl: true, shift: true, alt: true })
+    assert !key_combo_matches(combo, KeyEvent { key: "j", ctrl: true, shift: true })
+
+    let esc_combo = KeyCombo { key: "esc" }
+    assert key_combo_matches(esc_combo, KeyEvent { key: "Escape" })
+
+    let space_combo = KeyCombo { key: "spacebar" }
+    assert key_combo_matches(space_combo, KeyEvent { key: " " })
+
+    let empty_combo = KeyCombo { key: "   " }
+    assert !key_combo_matches(empty_combo, KeyEvent { key: "" })
+}
+
+test "format_key_combo emits deterministic readable labels" {
+    assert format_key_combo(KeyCombo { key: "k", ctrl: true, shift: true }) == "Ctrl+Shift+K"
+    assert format_key_combo(KeyCombo { key: "K", meta: true }) == "Meta+K"
+    assert format_key_combo(KeyCombo { key: "esc" }) == "Escape"
+    assert format_key_combo(KeyCombo { key: " ", ctrl: true, alt: true, shift: true, meta: true }) == "Ctrl+Alt+Shift+Meta+Space"
+    assert format_key_combo(KeyCombo { key: "/" }) == "/"
+    assert format_key_combo(KeyCombo { key: "F5", alt: true }) == "Alt+F5"
+}
+
+test "resolve_keymap honors context precedence, global fallback, disabled skip, and in_editable safety" {
+    let bindings: Vec<KeyBinding> = [
+        KeyBinding { context: "global", combo: KeyCombo { key: "k" }, action: "global-k", label: "Quick nav" },
+        KeyBinding { context: "editor", combo: KeyCombo { key: "k" }, action: "editor-k-off", enabled: false },
+        KeyBinding { context: "editor", combo: KeyCombo { key: "k" }, action: "editor-k", label: "Insert link" },
+        KeyBinding { context: "modal", combo: KeyCombo { key: "k" }, action: "modal-k", label: "Modal action" },
+        KeyBinding { context: "global", combo: KeyCombo { key: "k", ctrl: true }, action: "palette", label: "Command palette" },
+        KeyBinding { context: "modal", combo: KeyCombo { key: "esc" }, action: "close-modal", label: "Close modal" },
+        KeyBinding { context: "global", combo: KeyCombo { key: "g" }, action: "go-home", label: "Go home" },
+    ]
+    let view = bindings.view_of()
+
+    // First active context wins over later contexts and global; disabled editor binding skipped.
+    let modal_hit = resolve_keymap(view, ["modal", "editor"], KeyEvent { key: "K" })
+    match modal_hit {
+        .Some(b) => assert b.action == "modal-k"
+        .None => assert false
+    }
+
+    let editor_hit = resolve_keymap(view, ["editor"], KeyEvent { key: "k" })
+    match editor_hit {
+        .Some(b) => assert b.action == "editor-k"
+        .None => assert false
+    }
+
+    // Falls back to global when active contexts have no matching enabled binding.
+    let global_hit = resolve_keymap(view, ["editor"], KeyEvent { key: "g" })
+    match global_hit {
+        .Some(b) => assert b.action == "go-home"
+        .None => assert false
+    }
+
+    // Editable safety guard: blocks unmodified 'k' and Shift+K, allows Ctrl+K and Escape.
+    assert resolve_keymap(view, ["modal", "editor"], KeyEvent { key: "k", in_editable: true }) == .None
+    assert resolve_keymap(view, ["modal", "editor"], KeyEvent { key: "k", shift: true, in_editable: true }) == .None
+
+    let ctrl_k = resolve_keymap(view, ["editor"], KeyEvent { key: "k", ctrl: true, in_editable: true })
+    match ctrl_k {
+        .Some(b) => assert b.action == "palette"
+        .None => assert false
+    }
+
+    let esc_in_edit = resolve_keymap(view, ["modal"], KeyEvent { key: "Escape", in_editable: true })
+    match esc_in_edit {
+        .Some(b) => assert b.action == "close-modal"
+        .None => assert false
+    }
+}
+
+test "render_kbd_shortcut and render_keymap_cheatsheet escape XSS and skip disabled bindings" {
+    let kbd = render_kbd_shortcut(KeyCombo { key: "<script>", ctrl: true })
+    assert kbd == "<kbd class=\"bui-kbd\">Ctrl+&lt;script&gt;</kbd>"
+
+    let bindings: Vec<KeyBinding> = [
+        KeyBinding {
+            context: "global",
+            combo: KeyCombo { key: "k", meta: true },
+            action: "open_palette",
+            label: "Open <palette> & search",
+        },
+        KeyBinding {
+            context: "hidden",
+            combo: KeyCombo { key: "x" },
+            action: "disabled_act",
+            label: "Should not appear",
+            enabled: false,
+        },
+        KeyBinding {
+            context: "ed\"ctx",
+            combo: KeyCombo { key: "esc" },
+            action: "close_<modal>",
+            label: "",
+        },
+    ]
+    let html = render_keymap_cheatsheet("keys <1>", "Shortcuts & \"Help\"", bindings.view_of())
+    assert html.contains("<section id=\"keys1\" class=\"bui-keymap-sheet\" aria-label=\"Shortcuts &amp; &quot;Help&quot;\">")
+    assert html.contains("<h3>Shortcuts &amp; &quot;Help&quot;</h3>")
+    assert html.contains("<dl class=\"bui-keymap-list\">")
+    assert html.contains("<dt><kbd class=\"bui-kbd\">Meta+K</kbd></dt><dd data-context=\"global\">Open &lt;palette&gt; &amp; search</dd>")
+    assert html.contains("<dt><kbd class=\"bui-kbd\">Escape</kbd></dt><dd data-context=\"ed&quot;ctx\">close_&lt;modal&gt;</dd>")
+    assert !html.contains("Should not appear")
+    assert !html.contains("disabled_act")
+    assert !html.contains("<palette>")
+    assert !html.contains("<modal>")
+}
+
+test "ten-rounds hardening: focus_keymap rejects C0/DEL control bytes and preserves editable guard" {
+    let nul_buf = std.bytes.Bytes.with_capacity(4u64)
+    nul_buf.push_str("k")
+    nul_buf.push_byte(0u8)
+    let nul_key = try { std.bytes.Bytes.into_str(move nul_buf)? } catch { _ => "" }
+    assert normalize_key_name(nul_key) == ""
+
+    let del_buf = std.bytes.Bytes.with_capacity(4u64)
+    del_buf.push_str("a")
+    del_buf.push_byte(127u8)
+    let del_key = try { std.bytes.Bytes.into_str(move del_buf)? } catch { _ => "" }
+    assert normalize_key_name(del_key) == ""
+
+    let bindings: Vec<KeyBinding> = [
+        KeyBinding { context: "global", combo: KeyCombo { key: "Enter" }, action: "go" },
+        KeyBinding { context: "global", combo: KeyCombo { key: "k" }, action: "plain_k" },
+    ]
+    let ctxs: Vec<str> = ["global"]
+    assert resolve_keymap(bindings.view_of(), ctxs.view_of(), KeyEvent { key: "Enter", in_editable: true }) == .None
+    assert resolve_keymap(bindings.view_of(), ctxs.view_of(), KeyEvent { key: "K", shift: true, in_editable: true }) == .None
+    assert resolve_keymap(bindings.view_of(), ctxs.view_of(), KeyEvent { key: nul_key, ctrl: true }) == .None
+}

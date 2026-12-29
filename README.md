@@ -10,7 +10,11 @@
 [![Layer 2](https://img.shields.io/badge/layer-2%20OSS-18181b.svg)](#architecture)
 [![Zero React](https://img.shields.io/badge/js%20runtime-Zero%20React%20%3C3%20KiB-16a34a.svg)](#safety--craft-guarantees)
 
-[Quickstart](#quickstart) · [Examples](#examples) · [Architecture](#architecture) · [Agent Skill](skills/bloodui/SKILL.md) · [Contributing](CONTRIBUTING.md)
+[Quickstart](#quickstart) · [Examples](#examples) · [Architecture](#architecture) · [Integrations](docs/INTEGRATIONS.md) · [Agent Skill](skills/bloodui/SKILL.md) · [Contributing](CONTRIBUTING.md)
+
+<br />
+
+<img src="assets/demo-animated.svg" alt="bloodui animated demo: bui-onboard 3-step stepper, WCAG 2.2 AA light and dark tokens, and zero-React output" width="820" />
 
 </div>
 
@@ -142,7 +146,8 @@ Browse [`registry.json`](registry.json) and copy individual `.blood` files into 
 | `packages/themes` | `bloodui.themes`: WCAG 2.2 AA contrast & parity verifier, sanitized `--bui-*` CSS emitter, 7 presets (`paper`, `obsidian`, `forest`, `amber`, `terracotta`, `coral`, `cobalt`) | `[]` |
 | `packages/site` | `bloodui.site`: HTML5 page shell, 8 landing sections, DocsShell, blog/changelog, safe Markdown, video plates, offline Wasm32 WCAG playground, SEO, `< 3 KiB` progressive JS | `[]` |
 | `packages/wasm` | `bloodui.wasm`: zero-alloc fixed-arena `wasm32` module (`27,914 B` raw / `12,116 B` gzipped, 0 JS imports) exposing 13 `bui_*` functions | `[]` |
-| `packages/cli` | `bloodui.cli`: `list`, `init`, `add`, `css`, static/live `preview`, single-file `playground`, `qa`, and `bench` | host I/O |
+| `packages/cli` | `bloodui.cli`: `list`, `init`, `add`, `css`, static/live `preview`, single-file `playground`, `qa`, `bench`, `completions` (`bash\|zsh\|fish`, honors `NO_COLOR=1`) | host I/O |
+| `schemas/` | Checked-in JSON Schema ([`schemas/registry.schema.json`](schemas/registry.schema.json)) for `registry.json` | — |
 | `registry/` + `registry.json` | Copy-in Mode B component/section/theme templates verified by `packages/registry-parity` | `[]` |
 | `examples/` | Runnable standalone starters ([`examples/quickstart/`](examples/quickstart/README.md)) | `std.sys.Stdio` |
 | `skills/bloodui/` | AI coding-agent skill ([`SKILL.md`](skills/bloodui/SKILL.md)), paired with [`AGENTS.md`](AGENTS.md) and [`CLAUDE.md`](CLAUDE.md) | — |
@@ -188,5 +193,5 @@ Browse [`registry.json`](registry.json) and copy individual `.blood` files into 
 
 ## Documentation & Community
 
-- [Quickstart](docs/quickstart.md) · [Examples](examples/README.md) · [Architecture](docs/architecture.md) · [API Reference](docs/reference.md) · [Static CSS Contract](docs/css-contract.md) · [Recipes](docs/recipes.md) · [Wasm32 Playground](docs/wasm-playground.md)
-- [Frozen Contract](CONTRACT.md) · [Agent Skill](skills/bloodui/SKILL.md) · [AGENTS.md](AGENTS.md) · [CLAUDE.md](CLAUDE.md) · [Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md) · [License (Apache-2.0)](LICENSE)
+- [Quickstart](docs/quickstart.md) · [Examples](examples/README.md) · [Integrations](docs/INTEGRATIONS.md) · [Architecture](docs/architecture.md) · [API Reference](docs/reference.md) · [Static CSS Contract](docs/css-contract.md) · [Recipes](docs/recipes.md) · [Wasm32 Playground](docs/wasm-playground.md)
+- [Registry Schema](schemas/registry.schema.json) · [Frozen Contract](CONTRACT.md) · [Agent Skill](skills/bloodui/SKILL.md) · [AGENTS.md](AGENTS.md) · [CLAUDE.md](CLAUDE.md) · [Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md) · [License (Apache-2.0)](LICENSE)

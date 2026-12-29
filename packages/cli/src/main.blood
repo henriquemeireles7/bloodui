@@ -106,13 +106,14 @@ pub fn subcommand_help_text(cmd: str) -> str {
         "playground" => "USAGE:\n  bloodui playground --out <file.html> [--preset paper|obsidian|forest|amber|terracotta|coral|cobalt] [--theme light|dark]\n\nWrites a self-contained offline Wasm32 playground HTML file (creates parent directories)."
         "qa" => "USAGE:\n  bloodui qa [--preset paper|obsidian|forest|amber|terracotta|coral|cobalt] [--png <file.png> --viewport desktop|mobile]\n\nVerifies WCAG 2.2 AA contrast and optional screenshot viewport bounds."
         "bench" => "USAGE:\n  bloodui bench [--n 500]\n\nRuns deterministic microbenchmarks and prints a JSON report."
+        "completions" => "USAGE:\n  bloodui completions <bash|zsh|fish>\n\nPrints shell completion script to stdout."
         _ => help_text()
     }
 }
 
 /// Returns concise CLI usage help text.
 pub fn help_text() -> str {
-    "bloodui ${CLI_VERSION} — Headless & styled Blood UI + Website/Docs Kit\n\nUSAGE:\n  bloodui list [--kind component|section|lib|theme] [--json] [--registry DIR]\n  bloodui init [--out ./src/ui] [--namespace ui] [--preset paper|obsidian|forest|amber|terracotta|coral|cobalt] [--registry DIR] [--force] [--json]\n  bloodui add <item>... [--out ./src/ui] [--namespace ui] [--registry DIR] [--force] [--json]\n  bloodui css [--preset paper|obsidian|forest|amber|terracotta|coral|cobalt] [--prefix bui] [--vars-only] [--out <file.css>] [--json]\n  bloodui preview --out <dir> [--preset paper|obsidian|forest|amber|terracotta|coral|cobalt] [--theme light|dark]\n  bloodui preview --serve [--port 4321] [--preset paper|obsidian|forest|amber|terracotta|coral|cobalt] [--theme light|dark]\n  bloodui playground --out <file.html> [--preset paper|obsidian|forest|amber|terracotta|coral|cobalt] [--theme light|dark]\n  bloodui qa [--preset paper|obsidian|forest|amber|terracotta|coral|cobalt] [--png <file.png> --viewport desktop|mobile]\n  bloodui bench [--n 500]\n  bloodui <command> --help | help | --help | --version"
+    "bloodui ${CLI_VERSION} — Headless & styled Blood UI + Website/Docs Kit\n\nUSAGE:\n  bloodui list [--kind component|section|lib|theme] [--json] [--registry DIR]\n  bloodui init [--out ./src/ui] [--namespace ui] [--preset paper|obsidian|forest|amber|terracotta|coral|cobalt] [--registry DIR] [--force] [--json]\n  bloodui add <item>... [--out ./src/ui] [--namespace ui] [--registry DIR] [--force] [--json]\n  bloodui css [--preset paper|obsidian|forest|amber|terracotta|coral|cobalt] [--prefix bui] [--vars-only] [--out <file.css>] [--json]\n  bloodui preview --out <dir> [--preset paper|obsidian|forest|amber|terracotta|coral|cobalt] [--theme light|dark]\n  bloodui preview --serve [--port 4321] [--preset paper|obsidian|forest|amber|terracotta|coral|cobalt] [--theme light|dark]\n  bloodui playground --out <file.html> [--preset paper|obsidian|forest|amber|terracotta|coral|cobalt] [--theme light|dark]\n  bloodui qa [--preset paper|obsidian|forest|amber|terracotta|coral|cobalt] [--png <file.png> --viewport desktop|mobile]\n  bloodui bench [--n 500]\n  bloodui completions <bash|zsh|fish>\n  bloodui <command> --help | help | --help | --version"
 }
 
 priv fn cmd_qa(args: [str]) -> (u8, str, str) needs { std.sys.Fs } {
@@ -180,6 +181,7 @@ pub fn run_cli(args: [str]) -> (u8, str, str) needs { std.sys.Fs, std.sys.Env, s
         "playground" => cmd_playground(rest.view_of())
         "qa" => cmd_qa(rest.view_of())
         "bench" => cmd_bench(rest.view_of())
+        "completions" => cmd_completions(rest.view_of())
         _ => (2u8, "", "bloodui: unknown command '${cmd}'. Run 'bloodui --help' for usage.")
     }
 }
@@ -190,10 +192,10 @@ pub fn main() -> u8 {
         let args = std.os.args()
         let (code, out, err) = run_cli(args.view_of())
         if !out.is_empty() {
-            println_out(out)
+            println_out(format_cli_stream(out))
         }
         if !err.is_empty() {
-            eprintln_err(err)
+            eprintln_err(format_cli_stream(err))
         }
         code
     }

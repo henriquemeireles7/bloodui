@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bloodui.getzeny.app/schemas/registry.schema.json",
+  "title": "bloodui Mode B Registry Manifest",
+  "description": "Machine-readable schema for bloodui registry.json listing copy-in components, site sections, helper libraries, and WCAG 2.2 AA theme templates.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "version", "repository", "items"],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1,
+      "description": "Registry schema version."
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$",
+      "description": "Semantic version of the bloodui registry."
+    },
+    "repository": {
+      "type": "string",
+      "format": "uri",
+      "description": "Canonical upstream repository URL."
+    },
+    "items": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "kind", "title", "description", "deps", "files", "target_file"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]*$",
+            "description": "Unique registry item slug (e.g. button, onboard, pricing-grid)."
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["component", "section", "lib", "theme"],
+            "description": "Registry item category."
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Human-readable item title."
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Concise summary of the item's accessible behavior and contract."
+          },
+          "deps": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]*$"
+            },
+            "uniqueItems": true,
+            "description": "Transitive registry item dependencies copied automatically by bloodui add."
+          },
+          "files": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "pattern": "^registry/[a-z0-9_/-]+\\.blood$"
+            },
+            "description": "Relative template source paths inside the bloodui repository."
+          },
+          "target_file": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]*\\.blood$",
+            "description": "Destination filename written into --out by bloodui add (no path traversal)."
+          }
+        }
+      }
+    }
+  }
+}

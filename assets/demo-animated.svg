@@ -1,0 +1,144 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 400" width="860" height="400" role="img" aria-label="bloodui animated demo: bui-onboard 3-step stepper, WCAG 2.2 AA light and dark token switch, and zero-React output">
+  <style>
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .sans { font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    @keyframes stepPulse {
+      0%, 100% { opacity: 0.45; }
+      45%, 65% { opacity: 1; }
+    }
+    @keyframes step2Done {
+      0%, 42% { opacity: 0; }
+      48%, 92% { opacity: 1; }
+      100% { opacity: 0; }
+    }
+    @keyframes step3Active {
+      0%, 45% { fill: #27272a; stroke: #3f3f46; }
+      52%, 90% { fill: #16a34a; stroke: #22c55e; }
+      100% { fill: #27272a; stroke: #3f3f46; }
+    }
+    @keyframes progressGrow {
+      0%, 10% { width: 112px; }
+      45%, 55% { width: 236px; }
+      82%, 94% { width: 356px; }
+      100% { width: 112px; }
+    }
+    @keyframes themeLight {
+      0%, 44% { opacity: 1; }
+      50%, 94% { opacity: 0; }
+      100% { opacity: 1; }
+    }
+    @keyframes themeDark {
+      0%, 44% { opacity: 0; }
+      50%, 94% { opacity: 1; }
+      100% { opacity: 0; }
+    }
+    @keyframes toggleKnob {
+      0%, 44% { transform: translateX(0px); }
+      50%, 94% { transform: translateX(18px); }
+      100% { transform: translateX(0px); }
+    }
+    .pbar { animation: progressGrow 7s ease-in-out infinite; }
+    .s2check { animation: step2Done 7s ease-in-out infinite; }
+    .s3dot { animation: step3Active 7s ease-in-out infinite; }
+    .light-card { animation: themeLight 7s ease-in-out infinite; }
+    .dark-card { animation: themeDark 7s ease-in-out infinite; }
+    .knob { animation: toggleKnob 7s ease-in-out infinite; }
+    .pulse { animation: stepPulse 2.4s ease-in-out infinite; }
+    @media (prefers-reduced-motion: reduce) {
+      .pbar, .s2check, .s3dot, .light-card, .dark-card, .knob, .pulse { animation: none !important; }
+      .pbar { width: 356px; }
+      .s2check { opacity: 1; }
+      .light-card { opacity: 1; }
+      .dark-card { opacity: 0; }
+    }
+  </style>
+
+  <!-- Outer frame (readable on light & dark GitHub backgrounds) -->
+  <rect x="0.5" y="0.5" width="859" height="399" rx="14" fill="#0d0e11" stroke="#27272a" stroke-width="1"/>
+  <!-- Window bar -->
+  <circle cx="24" cy="22" r="5.5" fill="#ef4444"/>
+  <circle cx="42" cy="22" r="5.5" fill="#f59e0b"/>
+  <circle cx="60" cy="22" r="5.5" fill="#22c55e"/>
+  <text x="430" y="26" text-anchor="middle" class="mono" font-size="12" fill="#a1a1aa">bloodui · Pure-Blood UI Kit · caps: [] · Zero React · &lt;3 KiB JS</text>
+  <line x1="0" y1="42" x2="860" y2="42" stroke="#27272a" stroke-width="1"/>
+
+  <!-- Left panel: bui-onboard 3-step stepper -->
+  <rect x="22" y="60" width="404" height="252" rx="10" fill="#15171c" stroke="#27272a" stroke-width="1"/>
+  <text x="40" y="86" class="mono" font-size="11" fill="#dc1f3a" font-weight="700">COMPONENT · bui-onboard</text>
+  <text x="40" y="110" class="sans" font-size="16" fill="#f4f4f5" font-weight="700">Get started in 3 steps</text>
+  <rect x="330" y="94" width="78" height="22" rx="11" fill="#1e293b" stroke="#334155"/>
+  <text x="369" y="109" text-anchor="middle" class="mono" font-size="10" fill="#38bdf8">demo_mode</text>
+
+  <!-- Progress rail -->
+  <rect x="40" y="124" width="356" height="6" rx="3" fill="#27272a"/>
+  <rect x="40" y="124" width="112" height="6" rx="3" fill="#22c55e" class="pbar"/>
+
+  <!-- Step 1: Done -->
+  <rect x="40" y="144" width="368" height="44" rx="8" fill="#111318" stroke="#27272a"/>
+  <circle cx="62" cy="166" r="10" fill="#16a34a"/>
+  <path d="M58 166 l3 3 l5 -6" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="82" y="163" class="sans" font-size="13" fill="#f4f4f5" font-weight="600">1. Try sample workspace</text>
+  <text x="82" y="179" class="mono" font-size="10.5" fill="#86efac">state: .Done · aria-current="false"</text>
+
+  <!-- Step 2: Current -> Done -->
+  <rect x="40" y="196" width="368" height="44" rx="8" fill="#111318" stroke="#dc1f3a" stroke-opacity="0.7"/>
+  <circle cx="62" cy="218" r="10" fill="#dc1f3a"/>
+  <text x="62" y="222" text-anchor="middle" class="mono" font-size="11" fill="#ffffff" font-weight="700">2</text>
+  <g class="s2check">
+    <circle cx="62" cy="218" r="10" fill="#16a34a"/>
+    <path d="M58 218 l3 3 l5 -6" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <text x="82" y="215" class="sans" font-size="13" fill="#f4f4f5" font-weight="600">2. Pick WCAG AA theme tokens</text>
+  <text x="82" y="231" class="mono" font-size="10.5" fill="#fda4af">state: .Current · min-height: 44px</text>
+
+  <!-- Step 3: Pending -> Active -->
+  <rect x="40" y="248" width="368" height="44" rx="8" fill="#111318" stroke="#27272a"/>
+  <circle cx="62" cy="270" r="10" fill="#27272a" stroke="#3f3f46" class="s3dot"/>
+  <text x="62" y="274" text-anchor="middle" class="mono" font-size="11" fill="#f4f4f5" font-weight="700">3</text>
+  <text x="82" y="267" class="sans" font-size="13" fill="#e4e4e7" font-weight="600">3. Emit static HTML5 + CSS</text>
+  <text x="82" y="283" class="mono" font-size="10.5" fill="#a1a1aa">0 npm deps · XSS-escaped · 44px targets</text>
+
+  <!-- Right panel: Animated Light / Dark WCAG 2.2 AA Token Switch -->
+  <rect x="444" y="60" width="394" height="252" rx="10" fill="#15171c" stroke="#27272a" stroke-width="1"/>
+  <text x="462" y="86" class="mono" font-size="11" fill="#38bdf8" font-weight="700">TOKENS · WCAG 2.2 AA PARITY</text>
+  <!-- Animated toggle switch -->
+  <rect x="780" y="72" width="40" height="20" rx="10" fill="#27272a" stroke="#3f3f46"/>
+  <circle cx="790" cy="82" r="7" fill="#f4f4f5" class="knob"/>
+
+  <!-- Light mode card -->
+  <g class="light-card">
+    <rect x="462" y="102" width="358" height="194" rx="8" fill="#faf9f7" stroke="#d4d4d8"/>
+    <text x="480" y="126" class="mono" font-size="11" fill="#52525b">preset: .Paper · mode: .Light</text>
+    <rect x="714" y="111" width="90" height="20" rx="10" fill="#dcfce7"/>
+    <text x="759" y="125" text-anchor="middle" class="mono" font-size="10" fill="#166534" font-weight="700">AA 16.4:1</text>
+    <text x="480" y="156" class="sans" font-size="16" fill="#18181b" font-weight="700">Deploy Workspace</text>
+    <text x="480" y="176" class="sans" font-size="12" fill="#3f3f46">Semantic --bui-* CSS vars verified at compile time.</text>
+    <rect x="480" y="194" width="152" height="44" rx="8" fill="#18181b"/>
+    <text x="556" y="221" text-anchor="middle" class="sans" font-size="13" fill="#faf9f7" font-weight="600">Deploy Now</text>
+    <rect x="644" y="194" width="158" height="44" rx="8" fill="#ffffff" stroke="#d4d4d8"/>
+    <text x="723" y="221" text-anchor="middle" class="mono" font-size="11.5" fill="#18181b">aria-disabled</text>
+    <text x="480" y="264" class="mono" font-size="11" fill="#52525b">--bui-bg: #faf9f7   --bui-fg: #18181b</text>
+    <text x="480" y="282" class="mono" font-size="11" fill="#166534">verify_theme_aa(.Paper) =&gt; OK (7/7 presets)</text>
+  </g>
+
+  <!-- Dark mode card -->
+  <g class="dark-card">
+    <rect x="462" y="102" width="358" height="194" rx="8" fill="#111214" stroke="#3f3f46"/>
+    <text x="480" y="126" class="mono" font-size="11" fill="#a1a1aa">preset: .Paper · mode: .Dark</text>
+    <rect x="714" y="111" width="90" height="20" rx="10" fill="#14532d"/>
+    <text x="759" y="125" text-anchor="middle" class="mono" font-size="10" fill="#86efac" font-weight="700">AA 16.8:1</text>
+    <text x="480" y="156" class="sans" font-size="16" fill="#f4f4f5" font-weight="700">Deploy Workspace</text>
+    <text x="480" y="176" class="sans" font-size="12" fill="#d4d4d8">Automatic dark parity with zero FOUC or hydration.</text>
+    <rect x="480" y="194" width="152" height="44" rx="8" fill="#f4f4f5"/>
+    <text x="556" y="221" text-anchor="middle" class="sans" font-size="13" fill="#111214" font-weight="600">Deploy Now</text>
+    <rect x="644" y="194" width="158" height="44" rx="8" fill="#18181b" stroke="#3f3f46"/>
+    <text x="723" y="221" text-anchor="middle" class="mono" font-size="11.5" fill="#f4f4f5">aria-disabled</text>
+    <text x="480" y="264" class="mono" font-size="11" fill="#a1a1aa">--bui-bg: #111214   --bui-fg: #f4f4f5</text>
+    <text x="480" y="282" class="mono" font-size="11" fill="#86efac">verify_theme_aa(.Paper) =&gt; OK (7/7 presets)</text>
+  </g>
+
+  <!-- Bottom terminal output bar -->
+  <rect x="22" y="326" width="816" height="54" rx="8" fill="#111318" stroke="#27272a"/>
+  <text x="38" y="349" class="mono" font-size="12" fill="#a1a1aa">$ <tspan fill="#f4f4f5">bloodui qa --preset paper &amp;&amp; bloodui css --preset paper --vars-only</tspan></text>
+  <text x="38" y="369" class="mono" font-size="12" fill="#22c55e">PASS<tspan fill="#d4d4d8">  {"ok":true,"wcag_aa":true}  ·  </tspan><tspan fill="#38bdf8">js: 2.4 KiB</tspan><tspan fill="#d4d4d8">  ·  </tspan><tspan fill="#f59e0b">wasm32: 12.1 KiB gz</tspan><tspan fill="#d4d4d8">  ·  </tspan><tspan fill="#86efac" class="pulse">Zero React</tspan></text>
+</svg>

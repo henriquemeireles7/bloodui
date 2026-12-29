@@ -1,0 +1,107 @@
+namespace bloodui.cli
+
+/// Returns true when the standard `NO_COLOR` environment variable is set and non-empty.
+pub fn no_color_enabled() -> bool needs { std.sys.Env } {
+    match std.sys.Env.var("NO_COLOR") {
+        .Some(v) => !v.is_empty()
+        .None => false
+    }
+}
+
+/// Strips ANSI CSI escape sequences from `s` (zero-copy fast path when no ESC byte is present).
+pub fn strip_ansi(s: str) -> str {
+    if !s.contains("\x1b") {
+        return s.clone()
+    }
+    let raw: [u8] = s
+    let out = std.bytes.Bytes.with_capacity(raw.len())
+    let i: u64 = 0u64
+    while i < raw.len() {
+        let b = raw[i]
+        if b == 27u8 && i + 1u64 < raw.len() && raw[i + 1u64] == 91u8 {
+            i = i + 2u64
+            while i < raw.len() {
+                let c = raw[i]
+                i = i + 1u64
+                if c >= 64u8 && c <= 126u8 {
+                    break
+                }
+            }
+        } else {
+            out.push_byte(b)
+            i = i + 1u64
+        }
+    }
+    cli_bytes_to_str(move out)
+}
+
+/// Formats CLI output honoring `NO_COLOR=1` by suppressing ANSI sequences when enabled.
+pub fn format_cli_stream(s: str) -> str needs { std.sys.Env } {
+    if no_color_enabled() {
+        return strip_ansi(s)
+    }
+    s.clone()
+}
+
+/// Generates shell completion scripts for `bash`, `zsh`, or `fish`.
+pub fn generate_completions(shell: str) -> Option<str> {
+    if shell == "bash" {
+        return .Some("# bash completion for bloodui\n_bloodui_completions() {\n  local cur=\"$${COMP_WORDS[COMP_CWORD]}\"\n  local cmds=\"list init add css preview playground qa bench completions help version\"\n  if [[ $${COMP_CWORD} -eq 1 ]]; then\n    COMPREPLY=( $$(compgen -W \"$${cmds}\" -- \"$${cur}\") )\n    return 0\n  fi\n  case \"$${COMP_WORDS[1]}\" in\n    completions) COMPREPLY=( $$(compgen -W \"bash zsh fish\" -- \"$${cur}\") ) ;;\n    list) COMPREPLY=( $$(compgen -W \"--kind --json --registry --help\" -- \"$${cur}\") ) ;;\n    init) COMPREPLY=( $$(compgen -W \"--out --namespace --preset --registry --force --json --help\" -- \"$${cur}\") ) ;;\n    add) COMPREPLY=( $$(compgen -W \"--out --namespace --registry --force --json --help\" -- \"$${cur}\") ) ;;\n    css) COMPREPLY=( $$(compgen -W \"--preset --prefix --vars-only --out --json --help\" -- \"$${cur}\") ) ;;\n    preview) COMPREPLY=( $$(compgen -W \"--out --serve --port --preset --theme --help\" -- \"$${cur}\") ) ;;\n    playground) COMPREPLY=( $$(compgen -W \"--out --preset --theme --help\" -- \"$${cur}\") ) ;;\n    qa) COMPREPLY=( $$(compgen -W \"--preset --png --viewport --help\" -- \"$${cur}\") ) ;;\n    bench) COMPREPLY=( $$(compgen -W \"--n --help\" -- \"$${cur}\") ) ;;\n  esac\n}\ncomplete -F _bloodui_completions bloodui\n")
+    }
+    if shell == "zsh" {
+        return .Some("#compdef bloodui\n_bloodui() {\n  local -a commands\n  commands=(\n    'list:List bloodui registry items'\n    'init:Initialize base escape and theme tokens'\n    'add:Copy registry components into your namespace'\n    'css:Emit static CSS tokens and stylesheet'\n    'preview:Build or serve local component preview'\n    'playground:Write offline Wasm32 WCAG playground HTML'\n    'qa:Verify WCAG 2.2 AA contrast and viewport bounds'\n    'bench:Run deterministic microbenchmarks'\n    'completions:Print shell completions (bash, zsh, fish)'\n    'help:Show CLI help'\n    'version:Print CLI version'\n  )\n  if (( CURRENT == 2 )); then\n    _describe 'command' commands\n    return\n  fi\n  case \"$$words[2]\" in\n    completions) _values 'shell' bash zsh fish ;;\n    qa|css|preview|playground) _values 'preset' paper obsidian forest amber terracotta coral cobalt ;;\n  esac\n}\ncompdef _bloodui bloodui\n")
+    }
+    if shell == "fish" {
+        return .Some("# fish completion for bloodui\ncomplete -c bloodui -f\ncomplete -c bloodui -n '__fish_use_subcommand' -a 'list' -d 'List bloodui registry items'\ncomplete -c bloodui -n '__fish_use_subcommand' -a 'init' -d 'Initialize base escape and theme tokens'\ncomplete -c bloodui -n '__fish_use_subcommand' -a 'add' -d 'Copy registry components'\ncomplete -c bloodui -n '__fish_use_subcommand' -a 'css' -d 'Emit static CSS bundle'\ncomplete -c bloodui -n '__fish_use_subcommand' -a 'preview' -d 'Build or serve preview pages'\ncomplete -c bloodui -n '__fish_use_subcommand' -a 'playground' -d 'Write offline Wasm32 playground'\ncomplete -c bloodui -n '__fish_use_subcommand' -a 'qa' -d 'Verify WCAG 2.2 AA contrast'\ncomplete -c bloodui -n '__fish_use_subcommand' -a 'bench' -d 'Run deterministic microbenchmarks'\ncomplete -c bloodui -n '__fish_use_subcommand' -a 'completions' -d 'Print shell completions'\ncomplete -c bloodui -n '__fish_seen_subcommand_from completions' -a 'bash zsh fish'\n")
+    }
+    .None
+}
+
+/// Executes `bloodui completions <bash|zsh|fish>`.
+pub fn cmd_completions(args: [str]) -> (u8, str, str) {
+    if has_help_flag(args) {
+        return (0u8, subcommand_help_text("completions"), "")
+    }
+    if args.len() != 1u64 {
+        return (2u8, "", "bloodui completions: expected one shell argument (bash|zsh|fish)")
+    }
+    let sh = args[0u64]
+    match generate_completions(sh) {
+        .Some(script) => (0u8, script, "")
+        .None => (2u8, "", "bloodui completions: unsupported shell '${sh}' (expected bash|zsh|fish)")
+    }
+}
+
+test "bloodui completions supports bash zsh fish and rejects unknown shells" {
+    provide { std.sys.Host } {
+        let (bc, bo, be) = run_cli(["completions", "bash"])
+        assert bc == 0u8 && be.is_empty()
+        assert bo.contains("complete -F _bloodui_completions bloodui")
+        assert bo.contains("completions")
+
+        let (zc, zo, ze) = run_cli(["completions", "zsh"])
+        assert zc == 0u8 && ze.is_empty()
+        assert zo.contains("#compdef bloodui")
+        assert zo.contains("compdef _bloodui bloodui")
+
+        let (fc, fo, fe) = run_cli(["completions", "fish"])
+        assert fc == 0u8 && fe.is_empty()
+        assert fo.contains("complete -c bloodui")
+        assert fo.contains("bash zsh fish")
+
+        let (hc, ho, he) = run_cli(["completions", "--help"])
+        assert hc == 0u8 && he.is_empty() && ho.contains("bloodui completions")
+
+        let (ec, _, ee) = run_cli(["completions", "pwsh"])
+        assert ec == 2u8 && ee.contains("unsupported shell")
+
+        let (mc, _, me) = run_cli(["completions"])
+        assert mc == 2u8 && me.contains("expected one shell argument")
+    }
+}
+
+test "bloodui strip_ansi removes CSI color codes and preserves plain text" {
+    assert strip_ansi("plain output") == "plain output"
+    assert strip_ansi("\x1b[32mPASS\x1b[0m wcag_aa=true") == "PASS wcag_aa=true"
+    assert strip_ansi("\x1b[1;31mERR\x1b[0m bad") == "ERR bad"
+}

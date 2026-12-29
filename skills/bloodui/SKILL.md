@@ -23,7 +23,9 @@ bloodui qa --preset paper
 bloodui css --preset paper --vars-only
 ```
 
-- Keep `--json` stdout pure single-document JSON; send diagnostics to stderr; exit `0` clean, non-zero on error.
+- Keep `--json` stdout pure single-document JSON; send diagnostics to stderr; exit `0` clean, non-zero on error. Honors `NO_COLOR=1`.
+- Shell completions: `bloodui completions <bash|zsh|fish>`.
+- Machine schema & editor/CI setup: [`schemas/registry.schema.json`](../../schemas/registry.schema.json) and [`docs/INTEGRATIONS.md`](../../docs/INTEGRATIONS.md).
 
 ## Key Contracts & Guardrails
 

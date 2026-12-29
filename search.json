@@ -1,0 +1,146 @@
+[
+  {
+    "id": "page-home",
+    "title": "bloodui Overview",
+    "kind": "Page",
+    "href": "./",
+    "snippet": "Headless and styled UI primitives, WCAG 2.2 AA themes, and static Website/Blog/Docs kit with zero React bloat.",
+    "keywords": "bloodui infra Apache-2.0 home overview"
+  },
+  {
+    "id": "page-playground",
+    "title": "bloodui Interactive Playground",
+    "kind": "Playground",
+    "href": "playground/",
+    "snippet": "Zero-install browser playground to test bloodui workflows live with zero network calls.",
+    "keywords": "playground interactive demo try browser live"
+  },
+  {
+    "id": "page-compare",
+    "title": "bloodui vs React / shadcn",
+    "kind": "Page",
+    "href": "compare/",
+    "snippet": "Zero-React, zero-bundler HTML/CSS/WCAG 2.2 AA primitives & static site kit vs client-side JS component libraries.",
+    "keywords": "compare vs alternatives tradeoffs React + shadcn/ui Tailwind + Alpine/HTMX"
+  },
+  {
+    "id": "page-features",
+    "title": "bloodui Features",
+    "kind": "Page",
+    "href": "features/",
+    "snippet": "Zero-Capability Library Purity (caps · WCAG 2.2 AA Light/Dark Themes Verified in Code · Under 3 KiB Progressive Enhancement · Full Website, Blog, Docs & Video Plate Kit",
+    "keywords": "features capabilities layer"
+  },
+  {
+    "id": "page-use-cases",
+    "title": "bloodui Use Cases",
+    "kind": "Page",
+    "href": "use-cases/",
+    "snippet": "Blood & Spine Builders · Open-Source Maintainers · Self-Hosted Engineering Fleets",
+    "keywords": "use cases audience workflows"
+  },
+  {
+    "id": "page-materials",
+    "title": "bloodui Materials & Specs",
+    "kind": "Page",
+    "href": "materials/",
+    "snippet": "bloodui Quickstart & Source README · Agent Context (/llms.txt & /llms-full.txt) · Honest Comparison & Trade-Offs",
+    "keywords": "materials specs llms architecture"
+  },
+  {
+    "id": "page-docs",
+    "title": "bloodui Documentation & Quickstart",
+    "kind": "Page",
+    "href": "docs/",
+    "snippet": "Install, build, verify, and run bloodui locally.",
+    "keywords": "docs quickstart install readme cli"
+  },
+  {
+    "id": "page-llms",
+    "title": "Agent Context (/llms.txt)",
+    "kind": "Page",
+    "href": "llms.txt",
+    "snippet": "Concise machine-readable index for AI coding agents consuming bloodui.",
+    "keywords": "llms.txt ai agent skill context mcp"
+  },
+  {
+    "id": "cmd-0",
+    "title": "Quickstart Command",
+    "kind": "Command",
+    "href": "docs/#quickstart",
+    "snippet": "# Build the CLI once (sparse clone fetches only packages/) | git clone --depth 1 --filter=blob:none --sparse https://github.com/henriquemeireles7/bloodui.git",
+    "keywords": "# Build the CLI once (sparse clone fetches only packages/)\ngit clone --depth 1 --filter=blob:none --sparse https://github.com/henriquemeireles7/bloodui.git\ncd bloodui && git sparse-checkout set packages\nmkdir -p ~/.local/bin && blood build packages/cli -o ~/.local/bin/bloodui\n\n# Preview all components, themes, and offline Wasm WCAG playground locally\nbloodui preview --serve --port 4321 --preset paper --theme light\nbloodui list --json && bloodui qa --preset paper\n\n# Or copy only the components you want (including bui-onboard) into your own namespace\nbloodui init --out ./src/ui --namespace myapp\nbloodui add button dialog onboard pricing-grid --out ./src/ui --namespace myapp cli shell command"
+  },
+  {
+    "id": "cmd-1",
+    "title": "Example Workflow 2",
+    "kind": "Command",
+    "href": "docs/#quickstart",
+    "snippet": "cd examples/quickstart && blood pkg lock && blood check && blood run > preview.html",
+    "keywords": "cd examples/quickstart && blood pkg lock && blood check && blood run > preview.html cli shell command"
+  },
+  {
+    "id": "ex-0",
+    "title": "Zero-Capability Library Purity (caps",
+    "kind": "Example",
+    "href": "features/",
+    "snippet": "[]): Pure Blood rendering compiles natively and to Wasm32 with zero host I/O and zero workspace capability grants.",
+    "keywords": "Zero-Capability Library Purity (caps []): Pure Blood rendering compiles natively and to Wasm32 with zero host I/O and zero workspace capability grants."
+  },
+  {
+    "id": "ex-1",
+    "title": "WCAG 2.2 AA Light/Dark Themes Verified in Code",
+    "kind": "Example",
+    "href": "features/",
+    "snippet": "Every starter preset enforces >=4.5:1 contrast across all 18 semantic tokens in both light and dark modes.",
+    "keywords": "WCAG 2.2 AA Light/Dark Themes Verified in Code Every starter preset enforces >=4.5:1 contrast across all 18 semantic tokens in both light and dark modes."
+  },
+  {
+    "id": "ex-2",
+    "title": "Under 3 KiB Progressive Enhancement",
+    "kind": "Example",
+    "href": "features/",
+    "snippet": "Crisp theme toggles, dialogs, and navigation using semantic HTML and <3 KiB of vanilla JS — zero build step.",
+    "keywords": "Under 3 KiB Progressive Enhancement Crisp theme toggles, dialogs, and navigation using semantic HTML and <3 KiB of vanilla JS — zero build step."
+  },
+  {
+    "id": "ex-3",
+    "title": "Full Website, Blog, Docs & Video Plate Kit",
+    "kind": "Example",
+    "href": "features/",
+    "snippet": "Renders canonical SEO, JSON-LD, RSS, sitemap, llms.txt, shadcn-style Mode B templates, and hollyblood straight-alpha plates.",
+    "keywords": "Full Website, Blog, Docs & Video Plate Kit Renders canonical SEO, JSON-LD, RSS, sitemap, llms.txt, shadcn-style Mode B templates, and hollyblood straight-alpha plates."
+  },
+  {
+    "id": "faq-0",
+    "title": "Is bloodui free and open-source?",
+    "kind": "FAQ",
+    "href": "docs/#faq",
+    "snippet": "Yes. bloodui is released under Apache-2.0 at github.com/henriquemeireles7/bloodui with 100% of core functionality available for local and self-hosted use.",
+    "keywords": "Is bloodui free and open-source? Yes. bloodui is released under Apache-2.0 at github.com/henriquemeireles7/bloodui with 100% of core functionality available for local and self-hosted use. faq help"
+  },
+  {
+    "id": "faq-1",
+    "title": "Does bloodui collect telemetry or require an account?",
+    "kind": "FAQ",
+    "href": "docs/#faq",
+    "snippet": "No. bloodui ships with zero background telemetry and runs completely locally without sign-ups or cloud lock-in.",
+    "keywords": "Does bloodui collect telemetry or require an account? No. bloodui ships with zero background telemetry and runs completely locally without sign-ups or cloud lock-in. faq help"
+  },
+  {
+    "id": "faq-2",
+    "title": "What is the status of optional managed Cloud (bloodui.getzeny.app)?",
+    "kind": "FAQ",
+    "href": "docs/#faq",
+    "snippet": "Self-hosting from GitHub is the primary supported path today. Optional managed hosting on bloodui.getzeny.app is planned later for teams that want hands-off hosting while keeping the same open-source core.",
+    "keywords": "What is the status of optional managed Cloud (bloodui.getzeny.app)? Self-hosting from GitHub is the primary supported path today. Optional managed hosting on bloodui.getzeny.app is planned later for teams that want hands-off hosting while keeping the same open-source core. faq help"
+  },
+  {
+    "id": "faq-3",
+    "title": "How do AI coding agents learn bloodui?",
+    "kind": "FAQ",
+    "href": "docs/#faq",
+    "snippet": "Point any agent at /llms.txt (concise index) or /llms-full.txt (full README + SKILL.md) on this site, or read skills/bloodui/SKILL.md in the repository.",
+    "keywords": "How do AI coding agents learn bloodui? Point any agent at /llms.txt (concise index) or /llms-full.txt (full README + SKILL.md) on this site, or read skills/bloodui/SKILL.md in the repository. faq help"
+  }
+]

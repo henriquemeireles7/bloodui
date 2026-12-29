@@ -1,0 +1,36 @@
+# bloodui
+
+> Headless and styled UI primitives, WCAG 2.2 AA themes, and static Website/Blog/Docs kit with zero React bloat.
+
+- Kind: infra (Layer 2)
+- License: Apache-2.0
+- Stage: core
+- Repository: https://github.com/henriquemeireles7/bloodui
+- Website: https://henriquemeireles7.github.io/bloodui/
+- Telemetry: none (local-first, fail-closed defaults)
+
+## Documentation & Machine-Readable Endpoints
+
+- [Full Agent Context (README + SKILL)](https://henriquemeireles7.github.io/bloodui/llms-full.txt): Complete single-file context for coding agents.
+- [Docs & Quickstart](https://henriquemeireles7.github.io/bloodui/docs/): Build commands, local verification, and FAQs.
+- [Interactive Playground](https://henriquemeireles7.github.io/bloodui/playground/): Zero-install browser simulator.
+- [Honest Comparison](https://henriquemeireles7.github.io/bloodui/compare/): Side-by-side matrix and explicit trade-offs.
+- [Search Index JSON](https://henriquemeireles7.github.io/bloodui/search.json): Structured page, command, and FAQ index.
+- [Repository Agent Skill](https://github.com/henriquemeireles7/bloodui/blob/main/skills/bloodui/SKILL.md): Canonical read-only-first workflow.
+
+## Quickstart
+
+```sh
+# Build the CLI once (sparse clone fetches only packages/)
+git clone --depth 1 --filter=blob:none --sparse https://github.com/henriquemeireles7/bloodui.git
+cd bloodui && git sparse-checkout set packages
+mkdir -p ~/.local/bin && blood build packages/cli -o ~/.local/bin/bloodui
+
+# Preview all components, themes, and offline Wasm WCAG playground locally
+bloodui preview --serve --port 4321 --preset paper --theme light
+bloodui list --json && bloodui qa --preset paper
+
+# Or copy only the components you want (including bui-onboard) into your own namespace
+bloodui init --out ./src/ui --namespace myapp
+bloodui add button dialog onboard pricing-grid --out ./src/ui --namespace myapp
+```

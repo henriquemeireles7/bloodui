@@ -1,0 +1,302 @@
+# bloodui — Full Agent Context
+Repository: https://github.com/henriquemeireles7/bloodui
+Website: https://henriquemeireles7.github.io/bloodui/
+License: Apache-2.0 | Kind: infra | Layer: 2 | Stage: core
+Tagline: Headless and styled UI primitives, WCAG 2.2 AA themes, and static Website/Blog/Docs kit with zero React bloat.
+
+---
+## PITCH.md
+
+# bloodui — Pure-Blood UI Primitives, WCAG 2.2 AA Themes & Site Kit
+
+> Zero React. Zero bundlers. Zero host I/O. Server-rendered HTML primitives, verified light/dark themes, and <3 KiB progressive JS.
+
+## Problem Statement
+
+Modern web UIs drag in 400 KB of React hydration, fragile npm toolchains, broken contrast ratios, and duplicated SEO/RSS/sitemap plumbing across every site and app.
+
+## Core Features
+
+- **Zero-Capability Library Purity (`caps: []`):** Pure Blood rendering compiles natively and to Wasm32 with zero host I/O and zero workspace capability grants.
+- **WCAG 2.2 AA Light/Dark Themes Verified in Code:** Every starter preset enforces >=4.5:1 contrast across all 18 semantic tokens in both light and dark modes.
+- **Under 3 KiB Progressive Enhancement:** Crisp theme toggles, dialogs, and navigation using semantic HTML and <3 KiB of vanilla JS — zero build step.
+- **Full Website, Blog, Docs & Video Plate Kit:** Renders canonical SEO, JSON-LD, RSS, sitemap, `llms.txt`, shadcn-style Mode B templates, and `hollyblood` straight-alpha plates.
+
+## Open Source (Apache-2.0) & Cloud
+
+| Option | Best For | What You Get |
+|---|---|---|
+| **Apache-2.0 Open Source** | Blood/Spine developers, indie makers, and performance-obsessed web teams | All 6 packages, Mode B `bloodui add` CLI registry, WCAG themes, and offline Wasm32 playground under Apache-2.0. |
+| **Hosted Showcase & Pro Design Packs (bloodui.getzeny.app)** | Product studios wanting turnkey industry presets | Interactive hosted playground, extended editorial theme kits, and design-system audit support. |
+
+## Why Choose Us Over Competitors
+
+- **vs shadcn/ui + React:** Same copy-paste Mode B ownership PLUS compiled server-rendered speed, <3 KiB JS, and zero Node/npm toolchain.
+- **vs Tailwind + HTMX:** Typed components with built-in WCAG 2.2 AA contrast verification, safe test-mode pricing blocks, and SEO/RSS/llms.txt generation.
+- **vs Astro / Hugo:** Lives inside the exact same native binary as your app routes, dashboards, and video title plates.
+
+## Quick Links
+
+- **Live / Product Site:** `https://bloodui.getzeny.app`
+- **Source Repository (Apache-2.0):** `https://github.com/henriquemeireles7/bloodui`
+
+---
+## README.md
+
+<div align="center">
+
+<img src="assets/bloodui-logo.svg" alt="bloodui" width="288" height="84" />
+
+**Pure-Blood Web & Site UI Kit — accessible HTML/ARIA primitives, WCAG 2.2 AA light/dark themes, and static Website/Blog/Docs pages with zero React bloat.**
+
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+[![Blood 0.0.23](https://img.shields.io/badge/blood-0.0.23-dc1f3a.svg)](blood-toolchain.toml)
+[![Layer 2](https://img.shields.io/badge/layer-2%20OSS-18181b.svg)](#architecture)
+[![Zero React](https://img.shields.io/badge/js%20runtime-Zero%20React%20%3C3%20KiB-16a34a.svg)](#safety--craft-guarantees)
+
+[Quickstart](#quickstart) · [Examples](#examples) · [Architecture](#architecture) · [Integrations](docs/INTEGRATIONS.md) · [Agent Skill](skills/bloodui/SKILL.md) · [Contributing](CONTRIBUTING.md)
+
+<br />
+
+<img src="assets/demo-animated.svg" alt="bloodui animated demo: bui-onboard 3-step stepper, WCAG 2.2 AA light and dark tokens, and zero-React output" width="820" />
+
+</div>
+
+> [!NOTE]
+> **Status & Trust:** Pre-1.0 (`Apache-2.0`, zero telemetry). All library packages (`bloodui.core`, `bloodui.themes`, `bloodui.site`, `bloodui.wasm`) declare `caps: []` with verified WCAG 2.2 AA light/dark contrast (`>= 4.5:1`), strict XSS escaping, and `< 3 KiB` progressive JS. Unrelated to Orchid's native desktop `Mail-0/BloodUI` — see [Naming & Positioning](docs/naming-positioning.md).
+
+## Quickstart
+
+Use `bloodui` directly as standalone `caps: []` Blood packages, via [`spine`](https://github.com/henriquemeireles7/spine), or via the shadcn-style CLI ([`registry.json`](registry.json)):
+
+```bash
+# Build the CLI once (sparse clone fetches only packages/)
+git clone --depth 1 --filter=blob:none --sparse https://github.com/henriquemeireles7/bloodui.git
+cd bloodui && git sparse-checkout set packages
+mkdir -p ~/.local/bin && blood build packages/cli -o ~/.local/bin/bloodui
+
+# Preview all components, themes, and offline Wasm WCAG playground locally
+bloodui preview --serve --port 4321 --preset paper --theme light
+bloodui list --json && bloodui qa --preset paper
+
+# Or copy only the components you want (including bui-onboard) into your own namespace
+bloodui init --out ./src/ui --namespace myapp
+bloodui add button dialog onboard pricing-grid --out ./src/ui --namespace myapp
+```
+
+Prefer pinned `.Git` imports? Run the standalone starter in [`examples/quickstart/`](examples/quickstart/README.md):
+
+```bash
+cd examples/quickstart && blood pkg lock && blood check && blood run > preview.html
+```
+
+**AI-Agent Prompt (1-line copy-paste):**
+> `Read skills/bloodui/SKILL.md and AGENTS.md, run read-only bloodui list --json and bloodui qa --preset paper first, then build accessible WCAG 2.2 AA UI using bloodui.{core,themes,site} without weakening contrast or caps: [] purity.`
+
+## Examples
+
+### 1. Themed Card + Busy-Locked Button + AA Verification (`bloodui.core` + `bloodui.themes`)
+
+```blood
+pub fn render_deploy_card() -> str {
+    let ok = try bloodui.themes.verify_theme_aa(bloodui.themes.preset_tokens(.Paper)) catch { _ => false }
+    let btn = bloodui.core.render_button(bloodui.core.ButtonProps {
+        id: "deploy-btn",
+        label: if ok { "Deploy Workspace" } else { "Check Theme Tokens" },
+        variant: .Primary,
+        busy_lock: true,
+    })
+    bloodui.core.render_card(.Section, .Accent, "One-click deploy", btn)
+}
+```
+
+### 2. Shared 3-Step Onboarding Stepper (`bui-onboard`)
+
+```blood
+pub fn render_first_run() -> str {
+    bloodui.core.render_onboard(bloodui.core.OnboardProps {
+        id: "first-run",
+        heading: "Get started in 3 steps",
+        demo_mode: true,
+        reset_demo_href: "/?demo=reset",
+        start_blank_href: "/?demo=blank",
+        steps: [
+            bloodui.core.OnboardStep { id: "sample", title: "Try sample workspace", state: .Done },
+            bloodui.core.OnboardStep { id: "connect", title: "Connect data or stay local", state: .Current, action_label: "Settings", action_href: "/settings" },
+            bloodui.core.OnboardStep { id: "action", title: "Complete 1 real action", state: .Pending, action_label: "Create", action_href: "/new" },
+        ],
+    })
+}
+```
+
+### 3. Static HTML5 Page Shell (`bloodui.site`)
+
+```blood
+pub fn render_home(body_html: str) -> str {
+    let nav = bloodui.site.render_navbar(bloodui.site.NavbarProps {
+        brand: "Acme Blood",
+        brand_href: "/",
+        links: [bloodui.site.NavLink { label: "Docs", href: "/docs" }],
+        cta_label: "Get Started",
+        cta_href: "/start",
+    })
+    let footer = bloodui.site.render_legal_footer(bloodui.site.LegalFooterProps {
+        brand: "Acme Blood", copyright: "2026 Acme Blood", license_label: "Apache-2.0",
+    })
+    bloodui.site.render_page_shell(
+        bloodui.site.SiteMeta { site_name: "Acme Blood", base_url: "https://example.com", title: "Home", preset: .Paper, default_mode: .Light },
+        nav, body_html, footer,
+    )
+}
+```
+
+See [`examples/README.md`](examples/README.md) and [`examples/quickstart/`](examples/quickstart/README.md) for the complete runnable starter.
+
+## Choose Your Install Path
+
+### Mode A — Per-Package `.Git` Dependency (Zero Repo Clone, Zero `grants:`)
+
+Import only the package(s) you need in `package.blood` (importing `bloodui.site` automatically resolves `bloodui.core` and `bloodui.themes`):
+
+```blood
+Package {
+    name: "myapp.web"
+    version: "0.1.0"
+    caps: []
+    test_caps: []
+    deps: [
+        Dep {
+            name: "bloodui.site",
+            source: .Git { url: "https://github.com/henriquemeireles7/bloodui.git", tag: "v0.1.0", path: "packages/site" },
+            caps: []
+        }
+    ]
+}
+```
+
+### Mode B — Selective Copy CLI (shadcn-Style Ownership)
+
+Browse [`registry.json`](registry.json) and copy individual `.blood` files into your own namespace with `bloodui init` and `bloodui add`. Lookup order: `--registry <dir>` > `BLOODUI_REGISTRY` > local checkout > templates embedded in the CLI binary.
+
+## Architecture
+
+`bloodui` sits at **Layer 2** of the Blood stack (`caps: []` libraries; zero imports from `spine` or downstream apps). See [Architecture](docs/architecture.md) and [Frozen Contract](CONTRACT.md) for full details.
+
+### Repository Map
+
+| Path | Role | Caps |
+| --- | --- | --- |
+| `packages/core` | `bloodui.core`: accessible primitives (`button`, `dialog`, `tabs`, `onboard` / `bui-onboard`, `popover`, `approval-panel`), XSS/URL/ID escaping, unknown-never-zero formatting | `[]` |
+| `packages/themes` | `bloodui.themes`: WCAG 2.2 AA contrast & parity verifier, sanitized `--bui-*` CSS emitter, 7 presets (`paper`, `obsidian`, `forest`, `amber`, `terracotta`, `coral`, `cobalt`) | `[]` |
+| `packages/site` | `bloodui.site`: HTML5 page shell, 8 landing sections, DocsShell, blog/changelog, safe Markdown, video plates, offline Wasm32 WCAG playground, SEO, `< 3 KiB` progressive JS | `[]` |
+| `packages/wasm` | `bloodui.wasm`: zero-alloc fixed-arena `wasm32` module (`27,914 B` raw / `12,116 B` gzipped, 0 JS imports) exposing 13 `bui_*` functions | `[]` |
+| `packages/cli` | `bloodui.cli`: `list`, `init`, `add`, `css`, static/live `preview`, single-file `playground`, `qa`, `bench`, `completions` (`bash\|zsh\|fish`, honors `NO_COLOR=1`) | host I/O |
+| `schemas/` | Checked-in JSON Schema ([`schemas/registry.schema.json`](schemas/registry.schema.json)) for `registry.json` | — |
+| `registry/` + `registry.json` | Copy-in Mode B component/section/theme templates verified by `packages/registry-parity` | `[]` |
+| `examples/` | Runnable standalone starters ([`examples/quickstart/`](examples/quickstart/README.md)) | `std.sys.Stdio` |
+| `skills/bloodui/` | AI coding-agent skill ([`SKILL.md`](skills/bloodui/SKILL.md)), paired with [`AGENTS.md`](AGENTS.md) and [`CLAUDE.md`](CLAUDE.md) | — |
+
+## Safety & Craft Guarantees
+
+- **XSS & Injection Defense:** `escape_html`, `escape_attr`, `sanitize_url` (blocks `javascript:`, `data:`, `vbscript:`), `sanitize_id`, `sanitize_css_value`, JSON-LD `\u003c` escaping, and zero raw HTML passthrough in `render_markdown`.
+- **WCAG 2.2 AA Contrast (`>= 4.5:1`):** Verified in Blood tests across all preset token pairs in light and dark modes.
+- **44px Touch Targets & Keyboard Parity:** Every interactive control meets `min-height: 44px; min-width: 44px`, keeps focus via `aria-disabled`, supports roving-tabindex tabs, and adapts dialogs and `bui-onboard` cleanly on mobile (`<= 640px`).
+- **Test-Mode Pricing Lock:** Both `PlanPickerProps` and `PricingGridProps` default to `test_mode: true`, rendering an explicit test-mode notice until you opt into live billing.
+- **Unknown Never Zero:** Missing metrics (`Option.None`, empty strings, `NaN`, `Infinity`) render `"—"` (`UNKNOWN_DASH`) or your explicit unknown label — never `"0"` or `"$0.00"`.
+
+## Platform & Prerequisites
+
+| Requirement | Supported / Pinned | Notes |
+| --- | --- | --- |
+| **Blood Toolchain** | `0.0.23` ([`blood-toolchain.toml`](blood-toolchain.toml)) | Required for `blood check`, `blood test`, `blood build` |
+| **OS / Arch** | Linux (`x86_64`, `aarch64`), macOS (`arm64`, `x86_64`) | Pure library packages also target `wasm32-unknown-unknown` |
+| **C Toolchain & Git** | Clang 16+, Git 2.30+ | Needed for native builds and `.Git` package locking |
+| **Browser Runtime** | Any modern browser (no Node/npm/bundler) | Progressive enhancement is optional plain JS (`< 3 KiB`) |
+
+## Troubleshooting & FAQ
+
+- **Registry parity check fails after editing `packages/`:** Mirror the template change in `registry/` and `registry.json`, then run `./scripts/sync-registry-parity.sh && ./scripts/embed-registry.sh`.
+- **Why does `bloodui.core` reject `std.sys.*` or `.Live` calls?** Library packages (`core`, `themes`, `site`, `wasm`) enforce `caps: []` so they run identically in pure tests, server rendering, and freestanding `wasm32`.
+- **Pricing component shows a test-mode banner:** Intentional safety lock — both `PlanPickerProps` and `PricingGridProps` default to `test_mode: true` until you explicitly opt into live billing.
+- **Is this related to `Mail-0/BloodUI`?** No. This is a clean-room `Apache-2.0` web/site UI kit; see [Naming & Positioning](docs/naming-positioning.md).
+
+## Blood Ecosystem (`Apache-2.0`)
+
+| Layer | Repository | Role |
+| --- | --- | --- |
+| Layer 0 | [`clot`](https://github.com/henriquemeireles7/clot) | Sub-100ms local gate, anti-cheat linter, secret scanner, issue board, and merge queue |
+| Layer 1 | [`bloodkit`](https://github.com/henriquemeireles7/bloodkit) | Core runtime primitives: HTTP, SQLite WAL, MCP, Vault, Resilience, OTel, Proc, Browser, Visual |
+| Layer 2 | [`bloodbot`](https://github.com/henriquemeireles7/bloodbot) | Subscription-native internal agent cockpit and autonomous engineering fleet runner |
+| Layer 2 | [`freewill`](https://github.com/henriquemeireles7/freewill) | Headless decision ledger, For-You ranking, CRM, Four-Stops money locks, and telemetry |
+| Layer 2 | [`openvein`](https://github.com/henriquemeireles7/openvein) | Pure-Blood LLM router and minimalist Pi agent loop for apps and local models |
+| Layer 2 | [`hollyblood`](https://github.com/henriquemeireles7/hollyblood) | 100% headless video editing, BYO-key AI media generation, and 3D motion graphics |
+| Layer 2 | **[`bloodui`](https://github.com/henriquemeireles7/bloodui)** | **Headless & styled UI primitives, WCAG 2.2 AA themes, and static Website/Blog/Docs kit** |
+| Layer 2 | [`bloodflows`](https://github.com/henriquemeireles7/bloodflows) | Headless transactional workflow engine, 30 business blueprints, and SQLite/UI adapters |
+| Layer 2 | [`bloodserver`](https://github.com/henriquemeireles7/bloodserver) | Self-hosted fleet control plane: distributed compute balancer, SSH deployer, and cleaner |
+| Layer 3 | [`spine`](https://github.com/henriquemeireles7/spine) | Opinionated single-binary full-stack Blood framework composing Layers 0–2 |
+
+## Documentation & Community
+
+- [Quickstart](docs/quickstart.md) · [Examples](examples/README.md) · [Integrations](docs/INTEGRATIONS.md) · [Architecture](docs/architecture.md) · [API Reference](docs/reference.md) · [Static CSS Contract](docs/css-contract.md) · [Recipes](docs/recipes.md) · [Wasm32 Playground](docs/wasm-playground.md)
+- [Registry Schema](schemas/registry.schema.json) · [Frozen Contract](CONTRACT.md) · [Agent Skill](skills/bloodui/SKILL.md) · [AGENTS.md](AGENTS.md) · [CLAUDE.md](CLAUDE.md) · [Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md) · [License (Apache-2.0)](LICENSE)
+
+---
+## skills/bloodui/SKILL.md
+
+---
+name: bloodui
+description: Pure-Blood Web & Site UI Kit (Layer 2, Apache-2.0): headless HTML/ARIA primitives, WCAG 2.2 AA light/dark themes, bui-onboard 3-step onboarding stepper, static bloodui.site pages, and shadcn-style registry copy-in. Use when building web UIs, static sites/docs/blogs, or onboarding flows in Blood via spine or standalone packages.
+---
+
+# `bloodui` Agent Skill
+
+Pure-Blood Web & Site UI Kit (`Apache-2.0`, Layer 2 OSS). Zero Node, zero React, zero bundler bloat, `< 3 KiB` progressive browser JS, and `caps: []` across all library packages (`bloodui.core`, `bloodui.themes`, `bloodui.site`, `bloodui.wasm`).
+
+## When to Use
+
+- **Via [`spine`](https://github.com/henriquemeireles7/spine):** Enable the `ui` module in a full-stack Blood app; `spine` re-exports `bloodui` primitives, themes, and site sections.
+- **Standalone Mode A (`.Git` packages):** Import `bloodui.core`, `bloodui.themes`, or `bloodui.site` directly in `package.blood` with `caps: []` and zero `grants:`.
+- **Standalone Mode B (copy-paste via `registry.json`):** Own editable `.blood` component files locally with `bloodui init --out ./src/ui --namespace myapp` and `bloodui add button dialog onboard pricing-grid --out ./src/ui --namespace myapp`.
+
+## Safe Read-Only Discovery First
+
+Always inspect the catalog, presets, and contrast QA before editing files:
+
+```sh
+bloodui list --json
+bloodui qa --preset paper
+bloodui css --preset paper --vars-only
+```
+
+- Keep `--json` stdout pure single-document JSON; send diagnostics to stderr; exit `0` clean, non-zero on error. Honors `NO_COLOR=1`.
+- Shell completions: `bloodui completions <bash|zsh|fish>`.
+- Machine schema & editor/CI setup: [`schemas/registry.schema.json`](../../schemas/registry.schema.json) and [`docs/INTEGRATIONS.md`](../../docs/INTEGRATIONS.md).
+
+## Key Contracts & Guardrails
+
+1. **`bui-onboard` 3-Step Onboarding Stepper:**
+   - Use `bloodui.core.render_onboard(bloodui.core.OnboardProps { ... })` for first-run flows with `demo_mode: true`, `reset_demo_href`, `start_blank_href`, and 3 `OnboardStep` items (`.Done`, `.Current`, `.Pending`).
+   - Built-in progressive JS hooks handle `data-bui-onboard-dismiss` and `data-bui-theme-toggle` without extra client dependencies.
+2. **WCAG 2.2 AA Light & Dark Token Rules:**
+   - Every semantic token pair across all 7 presets (`paper`, `obsidian`, `forest`, `amber`, `terracotta`, `coral`, `cobalt`) MUST pass `>= 4.5:1` contrast in both `.Light` and `.Dark` modes (`bloodui.themes.verify_theme_aa`).
+   - Keep `>= 44px` touch targets on interactive controls, keyboard focus via `aria-disabled` (never native `disabled` on buttons), and `prefers-reduced-motion` support.
+3. **XSS, Pricing & Unknown-Never-Zero Safety:**
+   - Always escape untrusted text/attributes with `escape_html` / `escape_attr`, sanitize links/IDs with `sanitize_url` / `sanitize_id`, and keep progressive JS `< 3,072` bytes.
+   - Keep `PlanPickerProps` and `PricingGridProps` at `test_mode: true` by default until live checkout is explicitly approved.
+   - Render missing metrics (`Option.None`, empty strings, `NaN`, `Infinity`) as `"—"` (`UNKNOWN_DASH`) — never `"0"` or `"$0.00"`.
+4. **Strict Layer 2 & Capability Purity:**
+   - Never import `spine` or commercial apps. Library packages (`core`, `themes`, `site`, `wasm`) MUST remain `caps: []` and `test_caps: []` with zero `std.sys.*` or `.Live` providers.
+
+## Verify Before Finishing
+
+```sh
+blood check && blood test
+./scripts/sync-registry-parity.sh --check
+./scripts/embed-registry.sh --check
+```
+
+If you add or modify any component, section, or theme under `packages/`, mirror the change in `registry/` and `registry.json`, then regenerate parity and embedded templates:
+
+```sh
+./scripts/sync-registry-parity.sh && ./scripts/embed-registry.sh
+```
